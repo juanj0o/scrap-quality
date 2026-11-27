@@ -70,5 +70,5 @@ Crear `experiments/<run_id>/` con `config.yaml`, `metrics.json`, `predictions.cs
 
 ## Qué sigue
 
-La primera tarea técnica es descargar e inspeccionar DOES, confirmar sus nombres y particiones reales, y construir los manifiestos sin fuga. Después se implementan los baselines de recorte y pila. El plan de esta fase está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
+La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). La primera tarea técnica es descargar e inspeccionar DOES, confirmar sus nombres y particiones reales, y construir los manifiestos sin fuga. Después se implementan los baselines de recorte y pila. El plan de la fase inicial del repo está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
 
