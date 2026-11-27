@@ -1,13 +1,14 @@
 # Clasificación visual de chatarra para acero de menor huella de carbono
 
-Proyecto de Visión Artificial para estudiar si una foto permite clasificar el grado de chatarra de DOES. Trabajamos en **dos líneas paralelas**: predicción por recorte, comparable con el protocolo publicado cuando se reproduzcan sus condiciones, y predicción por foto completa de la pila, que responde a una unidad de decisión más cercana al uso. Una tercera línea, independiente, explora detección de cobre con SteelDS.
+Proyecto de Visión Artificial sobre clasificación de grados de chatarra en DOES. **Primero reproducimos los experimentos I–V del artículo de DOES; después intentamos mejorar sus resultados.** A continuación evaluamos la predicción por foto completa de la pila como una unidad distinta. Una línea independiente explora detección de cobre con SteelDS.
 
-**Estado:** repo inicial con protocolo, estructura y métricas básicas. No contiene datasets, modelos entrenados, seis variantes, mapas de explicación ni resultados medidos. El número de accuracy mencionado en la propuesta no es un resultado de este repo y debe verificarse contra la tabla y el protocolo exactos del artículo antes de usarlo como referencia.
+**Estado:** repo inicial con protocolo, estructura y métricas básicas. No contiene datasets, modelos entrenados, seis variantes, mapas de explicación ni resultados medidos. La Tabla 6 del artículo informa **68,09% de accuracy** para su experimento I (PreActResNet18, entrenamiento y test por recortes); es un resultado publicado, no reproducido por este repo. El código del modelo de validación no fue liberado, así que registraremos las decisiones necesarias para reimplementarlo.
 
 ## Fuentes
 
 - [DOES, dataset en Zenodo](https://zenodo.org/records/8219163)
 - [Artículo de DOES, Scientific Data (2023)](https://www.nature.com/articles/s41597-023-02662-6)
+- [Texto completo de DOES y tablas de protocolo](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/)
 - [SteelDS, artículo en arXiv (2026)](https://arxiv.org/abs/2605.26682)
 
 DOES contiene categorías de grado europeo y una categoría de fondo. La clasificación de ocho grados debe especificar qué se hace con fondo en cada experimento. SteelDS contiene video anotado de chatarra E40 triturada y cobre en cinta; es otra distribución y otra tarea. Detectar cobre visible **no** equivale a estimar su concentración en una colada ni a garantizar la calidad metalúrgica.
@@ -44,12 +45,13 @@ Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones
 1. **Inventario:** contar fotos originales, recortes, grados, fondo y grupos disponibles; identificar qué recorte proviene de qué foto. No inferir ese vínculo solo por similitud de nombres sin comprobarlo.
 2. **Partición común:** respetar el test oficial de DOES si existe en la versión descargada. Separar entrenamiento y validación por foto original (y por sesión o lote si hay identificador fiable). Todos los recortes de una foto quedan en la misma partición. No entrenar ni elegir hiperparámetros con test.
 3. **Manifiesto versionado:** guardar un CSV liviano con `sample_id`, `parent_image_id`, `grade`, `split`, `relative_path` y, cuando exista, `capture_group`. Guardar por separado el manifiesto por foto y el de recortes; documentar procedencia y reglas de generación. Las rutas no deben apuntar a directorios personales absolutos.
-4. **Recortes:** entrenar y evaluar sobre recortes. Informar accuracy, macro F1, precisión/recall/F1 y soporte por clase, matriz de confusión y tamaño de test. Comparar con el artículo solo si coinciden clases, fondo, test y unidad de evaluación; de otro modo describirlo como referencia contextual.
-5. **Pilas:** producir una predicción por foto original, tanto para modelo de imagen completa como para agregación de recortes. Evaluar a nivel foto. Usar un baseline sencillo de agregación antes de modelos más complejos; no contar cada recorte como voto estadísticamente independiente para intervalos de confianza.
-6. **Desbalance:** informar distribución por clase en cada split. Comparar al menos entrenamiento estándar, pesos por clase y muestreo balanceado o focal loss. Seleccionar con validación. La métrica de selección propuesta es macro F1; acompañarla de accuracy y recall por clase.
-7. **Incertidumbre:** calibrar y fijar un umbral de abstención solo en validación. Reportar cobertura, accuracy/macro F1 sobre casos aceptados y tasa de abstención por clase. Una puntuación softmax alta no se interpreta automáticamente como probabilidad calibrada.
-8. **Explicabilidad:** ejemplos predefinidos correctos y erróneos por clase. Grad-CAM o LayerCAM para CNN; attention rollout para transformers compatibles. Conservar imagen, predicción, verdad, confianza, capa/método y mapa. Estos mapas son descriptivos; revisar estabilidad y posibles atajos (fondo, iluminación, contenedores).
-9. **SteelDS:** definir split por secuencia de video antes de extraer fotogramas, para evitar fuga entre frames vecinos. Medir detección o segmentación de cobre con métricas de la tarea y reportar falsos negativos. No mezclar sus métricas con macro F1 de los ocho grados de DOES.
+4. **Reproducción del artículo:** reconstruir primero sus experimentos I–V con los conjuntos `raw` y de recortes, el test oficial y las condiciones documentadas en la Tabla 5. Contrastar accuracy con la Tabla 6, declarar toda diferencia de implementación y seleccionar checkpoints con validación derivada del entrenamiento. No afirmar reproducción exacta cuando falten detalles del modelo original.
+5. **Mejoras por recorte:** después de cerrar I–V, comparar variantes nuevas en el mismo test y unidad. Informar accuracy, macro F1, precisión/recall/F1 y soporte por clase, matriz de confusión y tamaño de test. No comparar cifras si cambian clases, fondo o partición.
+6. **Pilas:** producir una predicción por foto original, tanto para modelo de imagen completa como para agregación de recortes. Evaluar a nivel foto. Usar una agregación sencilla antes de modelos más complejos; no contar cada recorte como observación independiente para intervalos de confianza ni comparar directamente con la accuracy publicada por recorte.
+7. **Desbalance:** informar distribución por clase en cada split. Tras la reproducción, comparar al menos entrenamiento estándar, pesos por clase y muestreo balanceado o focal loss. Seleccionar con validación. Para mejoras, usar macro F1 como métrica de selección propuesta; acompañarla de accuracy y recall por clase.
+8. **Incertidumbre:** calibrar y fijar un umbral de abstención solo en validación. Reportar cobertura, accuracy/macro F1 sobre casos aceptados y tasa de abstención por clase. Una puntuación softmax alta no se interpreta automáticamente como probabilidad calibrada.
+9. **Explicabilidad:** ejemplos predefinidos correctos y erróneos por clase. Grad-CAM o LayerCAM para CNN; attention rollout para transformers compatibles. Conservar imagen, predicción, verdad, confianza, capa/método y mapa. Estos mapas son descriptivos; revisar estabilidad y posibles atajos (fondo, iluminación, contenedores).
+10. **SteelDS:** definir split por secuencia de video antes de extraer fotogramas, para evitar fuga entre frames vecinos. Medir detección o segmentación de cobre con métricas de la tarea y reportar falsos negativos. No mezclar sus métricas con macro F1 de los ocho grados de DOES.
 
 Para cada comparación, fijar semillas, preprocesamiento, pesos iniciales, versión de librerías, dispositivo, resolución, criterio de checkpoint y presupuesto de entrenamiento. Reportar media y dispersión si se hacen varias semillas. La incertidumbre de una métrica por pila se estima remuestreando fotos/grupos, nunca recortes de la misma foto como observaciones independientes.
 
@@ -57,12 +59,12 @@ Para cada comparación, fijar semillas, preprocesamiento, pesos iniciales, versi
 
 | Frente | Entrega inicial | Interfaz con los demás |
 |---|---|---|
-| Datos y evaluación | Auditoría de DOES, manifiestos, splits, métricas y baseline de pila | Publica identificadores, clases y particiones congeladas |
-| CNNs | CNN propia, transfer learning, variantes acordadas y Grad-CAM/LayerCAM | Exporta predicciones por `sample_id` y configuración completa |
+| Datos y evaluación | Ficha del protocolo publicado, auditoría de DOES, manifiestos, splits y métricas | Publica identificadores, clases y particiones congeladas |
+| CNNs | Reimplementación de I–V, después variantes acordadas y Grad-CAM/LayerCAM | Exporta predicciones por `sample_id` y configuración completa |
 | Transformers e incertidumbre | DINO u otro encoder definido, calibración, abstención y attention rollout | Usa los mismos splits y exporta predicciones comparables |
 | Cobre y demo | Auditoría de SteelDS, detección/segmentación, integración visual | Mantiene evaluación separada y consume resultados registrados |
 
-Las **seis variantes** del trabajo de cátedra se enumerarán antes de entrenar, con un cambio controlado por variante. No se deben presentar como seis resultados hasta ejecutarlas. El responsable de evaluación congela el test y publica su esquema antes de comparar modelos.
+La matriz de **seis variantes** del trabajo de cátedra se cerrará antes de entrenarlas, con comparaciones controladas. Después de reproducir I–V se decidirá cuáles corridas cuentan para esa consigna y cuáles son mejoras nuevas. No se deben presentar como resultados hasta ejecutarlas. El responsable de evaluación congela el test y publica su esquema antes de comparar modelos.
 
 ## Formato de una corrida
 
@@ -70,5 +72,5 @@ Crear `experiments/<run_id>/` con `config.yaml`, `metrics.json`, `predictions.cs
 
 ## Qué sigue
 
-La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). La primera tarea técnica es descargar e inspeccionar DOES, confirmar sus nombres y particiones reales, y construir los manifiestos sin fuga. Después se implementan los baselines de recorte y pila. El plan de la fase inicial del repo está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
+La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). Primero se arma la ficha de reproducción del artículo y se inspecciona DOES; después se reimplementan I–V. Solo entonces se evalúan mejoras por recorte y la extensión por foto. El plan de la fase inicial del repo está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
 

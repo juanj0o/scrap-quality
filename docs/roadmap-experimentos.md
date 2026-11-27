@@ -1,50 +1,52 @@
 # Roadmap de experimentos
 
-**Estado:** propuesta de trabajo, sin resultados medidos. Las seis variantes de modelos se congelarán antes de entrenar, una vez auditados los datos y el presupuesto de cómputo.
+**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** no se descargaron datos ni se ejecutaron entrenamientos en este repo.
 
-## Pregunta central
+## Preguntas, en orden
 
-¿Clasificar recortes y agregar sus predicciones mejora la clasificación del grado de una pila frente a clasificar directamente la foto completa?
+1. **Reproducción:** ¿podemos reconstruir las condiciones y los resultados de los experimentos I–V del artículo con la versión oficial de DOES?
+2. **Mejora comparable:** sobre el mismo test de recortes, ¿qué cambios mejoran el resultado reproducido y el desempeño de los grados menos frecuentes?
+3. **Extensión por foto:** ¿qué desempeño se obtiene al producir una sola predicción por foto, mediante un modelo de imagen completa o agregación de recortes? Esta unidad se evalúa por separado.
+4. **Extensión SteelDS:** ¿podemos detectar o segmentar cobre visible en video? Es otra tarea y otra distribución.
 
-DOES tendrá dos unidades de evaluación separadas: **recorte** y **foto original de la pila**. El resultado por recorte permitirá una comparación con el artículo solo cuando coincidan clases, fondo, partición y unidad de evaluación. La predicción por foto será el resultado principal del proyecto. SteelDS será una extensión independiente sobre detección o segmentación de cobre visible; sus métricas no se mezclarán con las de DOES.
+## Referencia publicada que debemos reproducir
+
+La [Tabla 5 del artículo](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/) define cinco experimentos. Todos usan 50 épocas y batch size 32; I–III usan pesos por clase y IV–V no. El modelo entrenado en imágenes `raw` se evalúa dos veces, en II y III. La Tabla 6 informa accuracy sobre el test correspondiente. Estos números son **del artículo**, no resultados de este repo.
+
+| Experimento | Modelo | Entrenamiento | Test | Accuracy publicada |
+| --- | --- | --- | --- | --- |
+| I | PreActResNet18, con pesos por clase | recortes | recortes | 68,09% |
+| II | PreActResNet18, con pesos por clase | imágenes `raw` | recortes | 28,93% |
+| III | mismo modelo de II | imágenes `raw` | imágenes `raw` | 43,18% |
+| IV | PreActResNet18, sin pesos por clase | recortes | recortes | 64,57% |
+| V | ResNet50 preentrenada, sin pesos por clase | recortes | recortes | 59,20% |
+
+La Tabla 4 declara 6.020 imágenes `raw` y 105.523 recortes de entrenamiento, y 176 imágenes `raw` y 8.131 recortes de test. Hay ocho grados de chatarra y una clase BG: 1.951 recortes BG en entrenamiento y ninguno en test. Debemos comprobar estos conteos contra el ZIP, el mapeo de etiquetas y cómo se usa BG en la salida y la métrica antes de afirmar comparabilidad.
+
+El artículo dice que conservó el mejor checkpoint, pero no especifica todo el protocolo de selección. El [código del modelo de validación no fue publicado](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/). Por eso, la meta es una **reimplementación reproducible del protocolo publicado**, con una tabla de coincidencias y diferencias; no una reproducción bit a bit ni un porcentaje garantizado. Si una decisión no está documentada, se fija antes de entrenar y se informa. Para evitar elegir modelos con el test, nuestra selección se hará en validación creada a partir del entrenamiento, agrupada por captura cuando se pueda verificar su procedencia; el test oficial se reserva para la evaluación final. Esa posible diferencia metodológica frente al artículo se documentará.
 
 ## Secuencia y criterios de salida
 
 | Etapa | Trabajo | Entregable y condición para avanzar |
 | --- | --- | --- |
-| 0. Auditoría de DOES | Descargar la versión oficial, registrar checksum/licencia, inspeccionar estructura, clases, fotos, recortes, fondo y metadatos de captura. Verificar el vínculo entre cada recorte y su foto; comprobar si existe test oficial. | Manifiestos por foto y por recorte, tabla de conteos y reglas documentadas. Ningún grupo de una foto puede cruzar particiones. El test queda reservado para la evaluación final. |
-| 1. Referencias | Entrenar una referencia sencilla por recorte y otra por foto completa. Obtener una predicción por foto agregando los recortes con una regla simple fijada en validación. | Tres resultados trazables: recorte, foto completa y agregación por foto. Misma partición para las comparaciones por foto. |
-| 2. Modelos y desbalance | Cerrar las seis variantes de la cátedra y ejecutar comparaciones controladas. Evaluar al menos entrenamiento estándar, pesos por clase y muestreo balanceado o focal loss. | Tabla de validación con configuración, semillas, macro F1, accuracy, recall y soporte por clase. Elegir finalistas sin consultar test. |
-| 3. Resultado por pila | Evaluar los finalistas de foto completa y agregación sobre las mismas fotos de test. | Macro F1, accuracy, matriz de confusión, métricas por clase e intervalos de incertidumbre remuestreando fotos o grupos, nunca recortes individuales. Conclusión explícita sobre la pregunta central. |
-| 4. Incertidumbre y errores | Calibrar confianza y fijar un umbral de abstención solo con validación. Revisar ejemplos correctos y erróneos predefinidos por clase y mapas explicativos apropiados para cada arquitectura. | Curvas cobertura–desempeño, abstención por clase y catálogo de errores. Los mapas se describen como evidencia visual descriptiva, no como prueba causal. |
-| 5. SteelDS | Auditar secuencias y anotaciones; separar por secuencia antes de extraer fotogramas. Entrenar una referencia de detección o segmentación de cobre visible. | Métricas propias de detección/segmentación, incluidos falsos negativos de cobre, y análisis separado de DOES. |
+| 0. Auditoría de fuente y datos | Extraer del artículo y de `does-utils` los detalles publicados; descargar DOES y registrar versión, checksum y licencia. Inspeccionar carpetas, clases, conteos, particiones, resolución, fotos `raw`, recortes y su procedencia. | Ficha de protocolo con campos **confirmado / no especificado / decisión nuestra**, inventario contrastado con la Tabla 4 y manifiestos `raw`/recortes. No inventar relaciones entre archivos. |
+| 1. Reproducción I | Reimplementar PreActResNet18 y entrenarlo sobre recortes con pesos por clase, 50 épocas y batch size 32. Fijar en validación las decisiones no publicadas. | Corrida verificable con accuracy y matriz de confusión del test oficial de recortes; comparación con 68,09% y diferencias de protocolo explícitas. |
+| 2. Reproducción II–V | Entrenar el modelo `raw` para II/III; repetir recortes sin pesos para IV y con ResNet50 preentrenada para V. Mantener las condiciones de la Tabla 5 que se puedan reconstruir. | Tabla propia I–V, con accuracy y métricas por clase sobre la misma unidad y test de cada experimento publicado. Analizar divergencias antes de proponer mejoras. |
+| 3. Mejoras sobre recortes | Tras cerrar la reproducción, fijar las variantes nuevas de la cátedra y comprobar si las corridas I–V cuentan para el requisito de seis variantes. Cambiar una decisión principal por comparación: arquitectura, preentrenamiento, desbalance u otra hipótesis justificada. | Comparaciones sobre el test oficial de recortes contra nuestra reproducción, con macro F1, accuracy y recall por clase. Separar las corridas de reproducción de las variantes nuevas. |
+| 4. Predicción por foto | Comparar modelo entrenado con imágenes `raw` y agregación de recortes en las mismas fotos. Verificar la relación recorte–foto antes de agregar. | Una predicción por foto, métricas e incertidumbre a nivel foto/grupo; nunca comparar directamente su accuracy con el 68,09% por recorte. |
+| 5. Incertidumbre y errores | Calibrar y fijar abstención en validación; revisar errores y mapas explicativos en ejemplos predefinidos. | Cobertura–desempeño, abstención por clase y catálogo de errores. Los mapas son descriptivos. |
+| 6. SteelDS | Auditar anotaciones y separar secuencias antes de extraer fotogramas; entrenar una referencia de detección o segmentación de cobre visible. | Métricas propias de detección/segmentación, incluidos falsos negativos; análisis separado de DOES. |
 
-## Propuesta inicial para las seis variantes de DOES
+## Reglas de comparación
 
-Esta matriz es **provisional**. Se cerrará después de la etapa 0 y antes de entrenar. T1–T5 usan exactamente los mismos recortes y particiones; las comparaciones indicadas cambian una sola decisión principal. T6 explora otra familia de representación y se informa como comparación de sistemas, no como ablación de una variable.
-
-| ID | Modelo | Inicialización | Desbalance | Comparación que permite |
-| --- | --- | --- | --- | --- |
-| T1 | CNN propia pequeña | Aleatoria | Estándar | Referencia de capacidad básica. |
-| T2 | ResNet18 | Aleatoria | Estándar | Arquitectura frente a T1. |
-| T3 | ResNet18 | Preentrenada | Estándar | Efecto del preentrenamiento frente a T2. |
-| T4 | ResNet18 | Preentrenada | Pesos por clase | Efecto de ponderar la pérdida frente a T3. |
-| T5 | ResNet18 | Preentrenada | Muestreo balanceado | Efecto del muestreo frente a T3 y T4. |
-| T6 | Encoder visual tipo DINO congelado y clasificador lineal | Preentrenada | Estándar | Comparación exploratoria de otra familia frente a T3. |
-
-La comparación por pila reutilizará los modelos de recortes seleccionados y añadirá modelos entrenados directamente con fotos completas. No se contará cada combinación de agregación como una nueva variante de las seis. Si la consigna de la cátedra define otra interpretación de «variante», se ajustará esta matriz antes de las corridas.
-
-## Reglas comunes de evaluación
-
-- Declarar la lista exacta de etiquetas y el tratamiento de fondo en cada tarea. Para la pregunta por pila, la salida corresponde a los grados de chatarra, no a un voto independiente por recorte.
-- Seleccionar arquitectura, hiperparámetros, checkpoint, calibración y umbrales con validación. Usar test una vez para los finalistas congelados.
-- Mantener el mismo preprocesamiento, resolución y presupuesto de entrenamiento cuando se interprete una diferencia como efecto de una sola variable. Registrar las excepciones.
-- Informar macro F1 como métrica principal, junto con accuracy, precisión, recall, F1 y soporte por clase; incluir distribución por partición y matriz de confusión.
-- Registrar semilla, arquitectura, origen de pesos, versiones, dispositivo, dtype, costo y criterios de parada. Repetir con varias semillas los finalistas si el presupuesto lo permite y reportar dispersión.
-- Guardar cada corrida en `experiments/<run_id>/` con configuración, métricas y predicciones por `sample_id`, siguiendo el contrato del [README](../README.md). Las conclusiones del póster deben remitir a corridas verificables.
+- La **accuracy del test oficial** es la métrica primaria para contrastar con la Tabla 6. Macro F1, precisión, recall, F1, soporte por clase y matriz de confusión son análisis complementarios; el artículo no publica todos ellos como puntuaciones globales.
+- Declarar para cada corrida las etiquetas, la clase BG, unidad (`tile` o `raw`/foto), partición, número de ejemplos, resolución, preprocesamiento, arquitectura, origen de pesos, loss, pesos por clase, semilla, entorno, dispositivo, dtype y criterio de checkpoint.
+- Conservar separadas una corrida **fiel a lo publicado** y una **adaptación metodológica** cuando falte información o cambiemos la selección de checkpoints. No atribuir una diferencia de accuracy a una sola causa si cambiaron varias condiciones.
+- Guardar configuración, métricas y predicciones por `sample_id` en `experiments/<run_id>/`, según el [README](../README.md). Las conclusiones del póster deben remitir a corridas verificables.
+- Para la extensión por foto, todos los recortes de una misma captura deben permanecer en la misma partición. La incertidumbre por foto se estima remuestreando fotos o grupos, no recortes de la misma foto como observaciones independientes.
 
 ## Dependencias y prioridades
 
-La auditoría y la partición son el bloqueo inicial de todas las comparaciones. El núcleo mínimo publicable es **etapas 0–3**; incertidumbre y explicabilidad enriquecen su interpretación. SteelDS puede avanzar en paralelo después de definir sus secuencias, pero no debe retrasar el resultado principal de DOES. Ninguna etapa presupone acceso al laboratorio UdeSA: si se usa, se verificará su política y capacidad al iniciar esa sesión.
+El primer hito es la **ficha de reproducción** y la auditoría del ZIP. Los experimentos I–V preceden cualquier afirmación de mejora. Las etapas por foto y SteelDS pueden prepararse sin interferir con esa evaluación, pero sus resultados no se mezclan con la referencia publicada. Si se usa el laboratorio UdeSA, se verificará su política y capacidad al iniciar esa sesión.
 
-**Fuentes:** [DOES en Zenodo](https://zenodo.org/records/8219163), [artículo DOES](https://www.nature.com/articles/s41597-023-02662-6), [artículo SteelDS](https://arxiv.org/abs/2605.26682).
+**Fuentes:** [artículo DOES, texto completo](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/), [DOES en Zenodo](https://zenodo.org/records/8219163), [utilidades publicadas por los autores](https://github.com/micschaefer/does-utils), [artículo SteelDS](https://arxiv.org/abs/2605.26682).
