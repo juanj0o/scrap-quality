@@ -1,0 +1,82 @@
+# Cómo entrenar
+
+Base común para todas las corridas: mismos manifiestos, misma evaluación y misma salida. Cada integrante solo agrega su modelo o su loss.
+
+## 1. Preparar el entorno
+
+Python 3.10 o más nuevo.
+
+```bash
+pip install -e '.[dev,train]'
+python -m pytest -q
+```
+
+## 2. Conseguir los datos
+
+El código lee las imágenes directamente de `DOES.zip`, sin descomprimir. Ruta por defecto: `data/does-v1/DOES.zip` (carpeta ignorada por Git).
+
+En Colab, en las máquinas de la facultad o en cualquier servidor, conviene bajarlo directo de Zenodo (17,5 GB). El comando se puede repetir si se corta, y sigue desde donde quedó:
+
+```bash
+mkdir -p data/does-v1
+until curl -L -C - -o data/does-v1/DOES.zip "https://zenodo.org/records/8219163/files/DOES.zip?download=1"; do sleep 5; done
+md5sum data/does-v1/DOES.zip   # 6dcaf015ec78b47e58d382bbd57a49e6
+```
+
+Si leer del ZIP resulta lento, se puede descomprimir y pasar `--data` con la carpeta que contiene `DOES/`.
+
+## 3. Entrenar
+
+Prueba rápida, para comprobar que todo anda (pocos recortes, una época, sirve en una notebook):
+
+```bash
+python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1 --workers 0
+```
+
+Experimento I del artículo (PreActResNet18 desde cero, recortes, pesos por clase, 50 épocas, batch 32):
+
+```bash
+python -m scrap_quality.train --run-id exp-I-s0 --model preact_resnet18 --class-weights inverse
+```
+
+Opciones principales (`python -m scrap_quality.train --help` para todas):
+
+| Opción | Valores | Para qué |
+| --- | --- | --- |
+| `--model` | `preact_resnet18`, `preact_resnet18_cifar`, `resnet18`, `resnet50`, `convnext_tiny`, `efficientnet_b0`, `vit_b_16` | Arquitectura |
+| `--pretrained` | | Pesos de ImageNet (modelos de torchvision) y normalización de ImageNet |
+| `--class-weights` | `none`, `inverse` | Pesos por clase en la loss |
+| `--loss` | `ce` | Loss (las nuevas se agregan en `build_loss`) |
+| `--augment` | `none`, `flip_rot90` | Aumentación |
+| `--labels` | `with_bg`, `grades` | 9 salidas con fondo, como el artículo, u 8 grados sin recortes BG |
+| `--select-by` | `accuracy`, `macro_f1_present`, `loss` | Métrica de validación para elegir la mejor época |
+| `--img-size` | 256 por defecto | `vit_b_16` necesita 224 |
+| `--seed` | | Repetir con varias semillas |
+
+La mejor época se elige siempre con **validación**, nunca con test.
+
+## 4. Qué deja cada corrida
+
+En `experiments/<run_id>/` (ignorada por Git):
+
+- `config.json`: todos los argumentos, normalización, pesos por clase, cantidad de ejemplos, commit, versión de torch.
+- `history.csv`: por época, loss y accuracy de train y validación, más macro F1 y accuracy balanceada de validación. De acá salen las curvas que pide la consigna.
+- `metrics.json`: mejor época, métricas de validación y test (accuracy, macro F1, accuracy balanceada, precisión/recall/F1 por clase, matriz de confusión) y latencia en ms por imagen.
+- `predictions.csv`: una fila por recorte de validación y test, con la clase real, la predicha, la confianza y la probabilidad de cada clase.
+- `best.pt`: pesos de la mejor época (para Grad-CAM, t-SNE, etc.).
+
+Sobre las métricas: el test no tiene recortes BG, así que `macro_f1_present` y `balanced_accuracy` promedian solo sobre las clases con ejemplos. `accuracy` es la que se compara con la Tabla 6 del artículo.
+
+## 5. Predicción por foto completa
+
+```bash
+python -m scrap_quality.aggregate experiments/exp-I-s0
+```
+
+Combina los recortes de cada foto del test por promedio de probabilidades y por voto mayoritario. Deja `pile_metrics.json` y `pile_predictions.csv`. No es comparable directamente con la accuracy por recorte.
+
+## 6. Sumar un modelo o una loss
+
+- **Modelo nuevo:** agregar una entrada en `MODELS` de `src/scrap_quality/models.py`. Recibe `(num_classes, pretrained)` y devuelve un `nn.Module` que da logits.
+- **Loss nueva** (focal, class-balanced): agregar una rama en `build_loss` de `src/scrap_quality/train.py` y usarla con `--loss`.
+- Cada corrida que vaya al informe se anota en la planilla del grupo con su `run_id`.

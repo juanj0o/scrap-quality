@@ -22,9 +22,15 @@ def classification_metrics(y_true: list[str], y_pred: list[str], labels: list[st
         recall = tp / support if support else 0.0
         f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
         per_class[label] = {"precision": precision, "recall": recall, "f1": f1, "support": support}
+    present = [label for label in labels if per_class[label]["support"]]
     return {
         "accuracy": sum(actual == predicted for actual, predicted in zip(y_true, y_pred)) / len(y_true),
         "macro_f1": sum(item["f1"] for item in per_class.values()) / len(labels),
+        # promedios solo sobre clases con ejemplos: el test no tiene BG
+        "macro_f1_present": sum(per_class[label]["f1"] for label in present) / len(present),
+        "balanced_accuracy": sum(per_class[label]["recall"] for label in present) / len(present),
         "per_class": per_class,
+        # filas: clase real; columnas: clase predicha, en el orden de labels
+        "confusion_matrix": [[counts[actual, predicted] for predicted in labels] for actual in labels],
     }
 

@@ -1,0 +1,233 @@
+"""Entrenamiento por recortes con salida estándar en experiments/<run_id>/.
+
+Ejemplo (experimento I del artículo):
+    python -m scrap_quality.train --run-id exp-I-s0 --model preact_resnet18 --class-weights inverse
+
+Prueba rápida en una notebook (pocos recortes por clase, 1 época):
+    python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1
+
+Deja en experiments/<run_id>/: config.json, history.csv, metrics.json, predictions.csv y best.pt.
+"""
+
+import argparse
+import csv
+import json
+import platform
+import random
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader
+from torchvision import transforms
+
+from scrap_quality.data import GRADES, LABELS_WITH_BG, DOESDataset, RandomRot90, channel_stats, read_manifest
+from scrap_quality.evaluation import classification_metrics
+from scrap_quality.models import MODELS, build_model
+
+IMAGENET_STATS = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+
+
+def build_loss(name: str, weights: torch.Tensor | None) -> nn.Module:
+    """Punto de entrada para losses nuevas (focal, class-balanced): agregar una rama acá."""
+    if name == "ce":
+        return nn.CrossEntropyLoss(weight=weights)
+    raise ValueError(f"loss desconocida {name!r}")
+
+
+def class_weights(targets: list[int], n_classes: int, mode: str) -> torch.Tensor | None:
+    """Pesos inversos a la frecuencia, normalizados para que promedien 1 sobre las clases presentes."""
+    if mode == "none":
+        return None
+    counts = torch.bincount(torch.tensor(targets), minlength=n_classes).float()
+    weights = torch.where(counts > 0, counts.sum() / (n_classes * counts.clamp(min=1)), torch.zeros_like(counts))
+    return weights / weights[counts > 0].mean()
+
+
+def pick_device(name: str) -> torch.device:
+    if name != "auto":
+        return torch.device(name)
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
+def run_epoch(model, loader, loss_fn, device, optimizer=None):
+    """Una pasada sobre loader. Con optimizer entrena; sin optimizer evalúa.
+    Devuelve loss media, índices de fila, etiquetas reales y probabilidades."""
+    training = optimizer is not None
+    model.train(training)
+    total_loss, rows, targets, probs = 0.0, [], [], []
+    with torch.set_grad_enabled(training):
+        for x, y, idx in loader:
+            x, y = x.to(device), y.to(device)
+            logits = model(x)
+            loss = loss_fn(logits, y)
+            if training:
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+            total_loss += loss.item() * len(y)
+            rows += idx.tolist()
+            targets += y.tolist()
+            probs.append(torch.softmax(logits.detach().float(), dim=1).cpu())
+    return total_loss / len(rows), rows, targets, torch.cat(probs).numpy()
+
+
+def summarize(targets, probs, labels):
+    y_true = [labels[t] for t in targets]
+    y_pred = [labels[p] for p in probs.argmax(axis=1)]
+    return classification_metrics(y_true, y_pred, labels)
+
+
+def measure_latency(model, device, img_size, batch_size, repeats=30):
+    """Milisegundos por imagen con batch 1 y con el batch de evaluación."""
+    model.eval()
+    result = {}
+    for bs in (1, batch_size):
+        x = torch.randn(bs, 3, img_size, img_size, device=device)
+        with torch.no_grad():
+            for _ in range(5):
+                model(x)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            start = time.perf_counter()
+            for _ in range(repeats):
+                model(x)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+        result[f"ms_per_image_batch{bs}"] = 1000 * (time.perf_counter() - start) / (repeats * bs)
+    return result
+
+
+def write_predictions(path, datasets, outputs, labels):
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(["sample_id", "split", "true_label", "pred_label", "confidence",
+                         *[f"prob_{label}" for label in labels]])
+        for split, (rows, targets, probs) in outputs.items():
+            for i, t, p in zip(rows, targets, probs):
+                writer.writerow([datasets[split].rows[i]["sample_id"], split, labels[t], labels[p.argmax()],
+                                 f"{p.max():.5f}", *[f"{v:.5f}" for v in p]])
+
+
+def git_commit() -> str | None:
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--manifest", default="manifests/does-v1/tiles.csv")
+    parser.add_argument("--data", default="data/does-v1/DOES.zip", help="DOES.zip o la carpeta que contiene DOES/")
+    parser.add_argument("--out", default="experiments")
+    parser.add_argument("--model", default="preact_resnet18", choices=sorted(MODELS))
+    parser.add_argument("--pretrained", action="store_true", help="pesos de ImageNet (modelos de torchvision)")
+    parser.add_argument("--labels", default="with_bg", choices=["with_bg", "grades"],
+                        help="with_bg: 9 salidas como el artículo; grades: 8, sin recortes BG")
+    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--optimizer", default="adam", choices=["adam", "sgd"])
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument("--loss", default="ce")
+    parser.add_argument("--class-weights", default="none", choices=["none", "inverse"])
+    parser.add_argument("--augment", default="none", choices=["none", "flip_rot90"])
+    parser.add_argument("--img-size", type=int, default=256)
+    parser.add_argument("--select-by", default="accuracy", choices=["accuracy", "macro_f1_present", "loss"],
+                        help="métrica de validación para elegir la mejor época")
+    parser.add_argument("--max-per-class", type=int, help="recortes por clase y split, para pruebas")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--device", default="auto")
+    args = parser.parse_args(argv)
+
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    device = pick_device(args.device)
+    labels = LABELS_WITH_BG if args.labels == "with_bg" else GRADES
+    run_dir = Path(args.out) / args.run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Datos
+    rows = {split: read_manifest(args.manifest, split, labels, args.max_per_class, args.seed)
+            for split in ("train", "val", "test")}
+    plain = transforms.Compose([transforms.Resize(args.img_size), transforms.ToTensor()])
+    stats_source = DOESDataset(rows["train"], args.data, labels, plain)
+    mean, std = IMAGENET_STATS if args.pretrained else channel_stats(stats_source, seed=args.seed)
+    base = [transforms.Resize(args.img_size), transforms.ToTensor(), transforms.Normalize(mean, std)]
+    augment = [transforms.RandomHorizontalFlip(), transforms.RandomVerticalFlip(), RandomRot90()]
+    train_tf = transforms.Compose(base + (augment if args.augment == "flip_rot90" else []))
+    eval_tf = transforms.Compose(base)
+    datasets = {"train": DOESDataset(rows["train"], args.data, labels, train_tf),
+                "val": DOESDataset(rows["val"], args.data, labels, eval_tf),
+                "test": DOESDataset(rows["test"], args.data, labels, eval_tf)}
+    loaders = {split: DataLoader(ds, batch_size=args.batch_size, shuffle=(split == "train"),
+                                 num_workers=args.workers, persistent_workers=args.workers > 0)
+               for split, ds in datasets.items()}
+
+    # 2. Modelo, loss y optimizador
+    model = build_model(args.model, len(labels), args.pretrained).to(device)
+    weights = class_weights(datasets["train"].targets(), len(labels), args.class_weights)
+    loss_fn = build_loss(args.loss, weights.to(device) if weights is not None else None)
+    if args.optimizer == "adam":
+        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    else:
+        optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
+
+    config = {**vars(args), "labels": labels, "device": str(device), "normalization": {"mean": mean, "std": std},
+              "class_weights": weights.tolist() if weights is not None else None,
+              "n_samples": {split: len(ds) for split, ds in datasets.items()}, "git_commit": git_commit(),
+              "torch": torch.__version__, "python": platform.python_version()}
+    (run_dir / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # 3. Entrenamiento, eligiendo la mejor época con validación
+    best_value, best_epoch = None, None
+    with open(run_dir / "history.csv", "w", newline="", encoding="utf-8") as handle:
+        history = csv.writer(handle, lineterminator="\n")
+        history.writerow(["epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
+                          "val_macro_f1_present", "val_balanced_accuracy", "seconds"])
+        for epoch in range(1, args.epochs + 1):
+            start = time.time()
+            train_loss, _, train_t, train_p = run_epoch(model, loaders["train"], loss_fn, device, optimizer)
+            val_loss, _, val_t, val_p = run_epoch(model, loaders["val"], loss_fn, device)
+            train_m, val_m = summarize(train_t, train_p, labels), summarize(val_t, val_p, labels)
+            history.writerow([epoch, f"{train_loss:.5f}", f"{train_m['accuracy']:.5f}", f"{val_loss:.5f}",
+                              f"{val_m['accuracy']:.5f}", f"{val_m['macro_f1_present']:.5f}",
+                              f"{val_m['balanced_accuracy']:.5f}", f"{time.time() - start:.1f}"])
+            handle.flush()
+            value = -val_loss if args.select_by == "loss" else val_m[args.select_by]
+            if best_value is None or value > best_value:
+                best_value, best_epoch = value, epoch
+                torch.save(model.state_dict(), run_dir / "best.pt")
+            print(f"época {epoch}: train loss {train_loss:.4f} acc {train_m['accuracy']:.4f} | "
+                  f"val loss {val_loss:.4f} acc {val_m['accuracy']:.4f} "
+                  f"macro F1 {val_m['macro_f1_present']:.4f} | {time.time() - start:.0f} s", flush=True)
+
+    # 4. Evaluación final del mejor modelo en validación y test
+    model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device))
+    outputs, metrics = {}, {"run_id": args.run_id, "unit": "tile", "labels": labels, "best_epoch": best_epoch,
+                            "select_by": args.select_by}
+    for split in ("val", "test"):
+        loss, idx, targets, probs = run_epoch(model, loaders[split], loss_fn, device)
+        outputs[split] = (idx, targets, probs)
+        metrics[split] = {"n": len(idx), "loss": loss, **summarize(targets, probs, labels)}
+    metrics["latency"] = measure_latency(model, device, args.img_size, args.batch_size)
+    (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_predictions(run_dir / "predictions.csv", datasets, outputs, labels)
+    print(f"Mejor época {best_epoch}. Test: accuracy {metrics['test']['accuracy']:.4f}, "
+          f"macro F1 {metrics['test']['macro_f1_present']:.4f}, "
+          f"accuracy balanceada {metrics['test']['balanced_accuracy']:.4f}. Resultados en {run_dir}")
+
+
+if __name__ == "__main__":
+    main()

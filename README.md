@@ -16,15 +16,31 @@ DOES contiene categorías de grado europeo y una categoría de fondo. La clasifi
 ## Mapa del repo
 
 ```text
-data/                  Datos locales ignorados por Git
-src/scrap_quality/     Contratos y utilidades compartidas
-configs/tiles/         Experimentos por recorte
-configs/piles/         Experimentos por foto completa
-configs/copper/        Extensión SteelDS
-experiments/           Corridas locales ignoradas por Git
-demo/                  Futuro prototipo para el póster
-docs/                  Diseño, protocolo y decisiones versionadas
-tests/                 Pruebas del código compartido
+data/does-v1/DOES.zip      Dataset original (17,5 GB). Lo baja cada uno; Git lo ignora
+manifests/does-v1/         Qué imagen va a train, val o test, y de qué foto sale cada recorte
+  tiles.csv                Una fila por recorte
+  raw.csv                  Una fila por imagen raw (mitad de foto)
+  meta.json                Conteos por split y clase, semilla y controles
+links/                     Resultado crudo del vínculo recorte-foto, un CSV por clase y split
+scripts/                   Se corren una vez para generar los datos de arriba
+  link_all.py              Vincula cada recorte con su foto (template matching)
+  make_manifests.py        Arma los manifiestos y la partición a partir de links/
+src/scrap_quality/         Código que usa todo el grupo
+  train.py                 Entrena un modelo y guarda la corrida en experiments/
+  models.py                Arquitecturas disponibles (acá se suman las nuevas)
+  data.py                  Lee las imágenes del ZIP según el manifiesto
+  evaluation.py            Métricas: accuracy, macro F1, accuracy balanceada, matriz de confusión
+  aggregate.py             Predicción por foto completa a partir de los recortes
+  audit.py                 Auditoría del ZIP contra la Tabla 4 del artículo
+experiments/<run_id>/      Una carpeta por corrida (Git la ignora): config, curvas, métricas, predicciones, pesos
+notebooks/                 Notebook principal de resultados para el informe
+docs/                      Protocolo, decisiones y guías
+  como-entrenar.md         Guía para correr experimentos
+  ficha-reproduccion.md    Qué dice y qué no dice el artículo sobre los experimentos I-V
+  auditoria-does.md        Resultado de la auditoría del ZIP
+  procedencia-recortes.md  Cómo se recuperó de qué foto sale cada recorte
+configs/, demo/            Reservados para configuraciones y la demo del póster
+tests/                     Pruebas del código compartido
 ```
 
 ## Preparación local
@@ -38,7 +54,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q
 ```
 
-Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones de uso de cada versión. No subir imágenes, recortes, videos, pesos, caches ni secretos a Git. Registrar checksums y versión de descarga en cada corrida. El repo todavía no incluye un descargador ni un parser: hay que inspeccionar el archivo real antes de escribirlos.
+Para entrenar y evaluar modelos, seguir [docs/como-entrenar.md](docs/como-entrenar.md). Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones de uso de cada versión. No subir imágenes, recortes, videos, pesos, caches ni secretos a Git. Registrar checksums y versión de descarga en cada corrida. El repo todavía no incluye un descargador ni un parser: hay que inspeccionar el archivo real antes de escribirlos.
 
 ## Protocolo de datos y evaluación
 
