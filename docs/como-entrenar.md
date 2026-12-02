@@ -84,7 +84,24 @@ python -m scrap_quality.aggregate experiments/exp-I-s0
 
 Combina los recortes de cada foto del test por promedio de probabilidades y por voto mayoritario. Deja `pile_metrics.json` y `pile_predictions.csv`. No es comparable directamente con la accuracy por recorte.
 
-## 6. Sumar un modelo o una loss
+## 6. Mapas de explicación (Grad-CAM / LayerCAM)
+
+```bash
+python -m scrap_quality.explain experiments/exp-I-s0 --method gradcam --per-class 2
+python -m scrap_quality.explain experiments/exp-I-s0 --method layercam --per-class 2
+```
+
+Usa `best.pt`, `config.json` y `predictions.csv` de la corrida, y necesita el ZIP (por defecto, el de `config.json`; si no, `--data`). Corre bien en CPU. Deja en `experiments/<run_id>/explain/`:
+
+- `examples.csv`: los ejemplos elegidos. La regla es fija y se aplica antes de calcular los mapas: por cada clase del test, los `--per-class` aciertos y errores de mayor confianza.
+- `<método>_grid.png`: una fila por clase, con los aciertos a la izquierda y los errores a la derecha. Es la figura para el informe y el póster.
+- `<método>/<sample>.png`: cada ejemplo por separado, con la imagen original y el mapa.
+
+La capa por defecto es la última convolucional (`layers.-1` en PreActResNet, `layer4.-1` en ResNet). A 256 px da mapas de 8×8 celdas. Para más detalle espacial se puede usar una capa anterior, por ejemplo `--layer layers.-3` o `--layer layer3.-1`. Para `vit_b_16` corresponde attention rollout, que no está implementado.
+
+Los mapas muestran qué zonas suben el puntaje de la clase predicha. Sirven para detectar atajos (fondo, contenedor, iluminación), pero no prueban causalidad.
+
+## 7. Sumar un modelo o una loss
 
 - **Modelo nuevo:** agregar una entrada en `MODELS` de `src/scrap_quality/models.py`. Recibe `(num_classes, pretrained)` y devuelve un `nn.Module` que da logits.
 - **Loss nueva** (focal, class-balanced): agregar una rama en `build_loss` de `src/scrap_quality/train.py` y usarla con `--loss`.
