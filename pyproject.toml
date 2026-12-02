@@ -11,7 +11,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-train = ["torch>=2.2", "torchvision>=0.17", "pillow>=10", "numpy"]
+train = ["torch>=2.2", "torchvision>=0.17", "pillow>=10", "numpy", "matplotlib"]
 notebook = ["ipykernel", "pandas", "matplotlib", "pillow"]
 
 [tool.setuptools.packages.find]
