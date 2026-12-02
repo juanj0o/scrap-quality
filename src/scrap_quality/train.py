@@ -31,10 +31,41 @@ from scrap_quality.models import MODELS, build_model
 IMAGENET_STATS = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
 
-def build_loss(name: str, weights: torch.Tensor | None) -> nn.Module:
-    """Punto de entrada para losses nuevas (focal, class-balanced): agregar una rama acá."""
+class FocalLoss(nn.Module):
+    """Focal loss multiclase (Lin et al., 2017, https://arxiv.org/abs/1708.02002).
+
+    FL = -w_t (1 - p_t)^gamma log(p_t). El factor (1 - p_t)^gamma baja el peso de los
+    ejemplos que el modelo ya clasifica bien, así el gradiente se concentra en los difíciles
+    (en DOES, típicamente las clases raras como E5H y E40).
+
+    `weights` cumple el papel de alpha por clase. El promedio se pondera igual que en
+    nn.CrossEntropyLoss (dividiendo por la suma de los pesos del batch), de modo que con
+    gamma = 0 da exactamente la cross-entropy, con o sin pesos.
+    """
+
+    def __init__(self, gamma: float = 2.0, weight: torch.Tensor | None = None):
+        super().__init__()
+        if gamma < 0:
+            raise ValueError("gamma debe ser >= 0")
+        self.gamma = gamma
+        self.register_buffer("weight", weight)
+
+    def forward(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        log_p = torch.log_softmax(logits, dim=1).gather(1, target[:, None]).squeeze(1)
+        focal = (1 - log_p.exp()).clamp(min=0) ** self.gamma
+        losses = -focal * log_p
+        if self.weight is None:
+            return losses.mean()
+        w = self.weight[target]
+        return (w * losses).sum() / w.sum()
+
+
+def build_loss(name: str, weights: torch.Tensor | None, gamma: float = 2.0) -> nn.Module:
+    """Punto de entrada para losses nuevas (p. ej. class-balanced): agregar una rama acá."""
     if name == "ce":
         return nn.CrossEntropyLoss(weight=weights)
+    if name == "focal":
+        return FocalLoss(gamma=gamma, weight=weights)
     raise ValueError(f"loss desconocida {name!r}")
 
 
@@ -138,7 +169,9 @@ def main(argv=None):
     parser.add_argument("--optimizer", default="adam", choices=["adam", "sgd"])
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=0.0)
-    parser.add_argument("--loss", default="ce")
+    parser.add_argument("--loss", default="ce", choices=["ce", "focal"])
+    parser.add_argument("--focal-gamma", type=float, default=2.0,
+                        help="gamma de la focal loss (0 = cross-entropy); el artículo original usa 2")
     parser.add_argument("--class-weights", default="none", choices=["none", "inverse"])
     parser.add_argument("--augment", default="none", choices=["none", "flip_rot90"])
     parser.add_argument("--img-size", type=int, default=256)
@@ -178,7 +211,7 @@ def main(argv=None):
     # 2. Modelo, loss y optimizador
     model = build_model(args.model, len(labels), args.pretrained).to(device)
     weights = class_weights(datasets["train"].targets(), len(labels), args.class_weights)
-    loss_fn = build_loss(args.loss, weights.to(device) if weights is not None else None)
+    loss_fn = build_loss(args.loss, weights.to(device) if weights is not None else None, args.focal_gamma)
     if args.optimizer == "adam":
         optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     else:
