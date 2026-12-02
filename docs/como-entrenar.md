@@ -39,6 +39,14 @@ Experimento I del artículo (PreActResNet18 desde cero, recortes, pesos por clas
 python -m scrap_quality.train --run-id exp-I-s0 --model preact_resnet18 --class-weights inverse
 ```
 
+Mejora para el desbalance: la misma configuración con focal loss ([Lin et al., 2017](https://arxiv.org/abs/1708.02002)). Los pesos por clase cumplen el papel de alpha:
+
+```bash
+python -m scrap_quality.train --run-id focal-g2-s0 --model preact_resnet18 --class-weights inverse --loss focal --focal-gamma 2 --select-by macro_f1_present
+```
+
+Para que la comparación sea justa, la línea de base con cross-entropy tiene que usar el mismo `--select-by macro_f1_present`: si no, cambian dos cosas a la vez.
+
 Opciones principales (`python -m scrap_quality.train --help` para todas):
 
 | Opción | Valores | Para qué |
@@ -46,7 +54,8 @@ Opciones principales (`python -m scrap_quality.train --help` para todas):
 | `--model` | `preact_resnet18`, `preact_resnet18_cifar`, `resnet18`, `resnet50`, `convnext_tiny`, `efficientnet_b0`, `vit_b_16` | Arquitectura |
 | `--pretrained` | | Pesos de ImageNet (modelos de torchvision) y normalización de ImageNet |
 | `--class-weights` | `none`, `inverse` | Pesos por clase en la loss |
-| `--loss` | `ce` | Loss (las nuevas se agregan en `build_loss`) |
+| `--loss` | `ce`, `focal` | Loss (las nuevas se agregan en `build_loss`) |
+| `--focal-gamma` | 2 por defecto | Cuánto se reduce el peso de los ejemplos fáciles en la focal loss; 0 equivale a cross-entropy |
 | `--augment` | `none`, `flip_rot90` | Aumentación |
 | `--labels` | `with_bg`, `grades` | 9 salidas con fondo, como el artículo, u 8 grados sin recortes BG |
 | `--select-by` | `accuracy`, `macro_f1_present`, `loss` | Métrica de validación para elegir la mejor época |
