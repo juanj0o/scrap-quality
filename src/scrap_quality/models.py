@@ -71,6 +71,35 @@ def torchvision_model(name: str, head_path: str):
     return build
 
 
+class TextureCNN(nn.Module):
+
+    def __init__(self, num_classes: int, pretrained: bool = False):
+        super().__init__()
+
+        if pretrained:
+            raise ValueError("texture_cnn se entrena desde cero. Omití --pretrained.")
+
+        blocks = []
+        for in_channels, out_channels in [(3, 16), (16, 32), (32, 64)]:
+            block = nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm2d(out_channels),
+                nn.ReLU(),
+                nn.MaxPool2d(kernel_size=2),
+            )
+            blocks.append(block)
+
+        self.features = nn.Sequential(*blocks)
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.fc = nn.Linear(64, num_classes)
+
+    def forward(self, x):
+        features = self.features(x)
+        pooled = self.pool(features).flatten(1)
+        return self.fc(pooled)
+
+
+
 MODELS = {
     "preact_resnet18": lambda n, pretrained: PreActResNet18(n, "imagenet"),
     "preact_resnet18_cifar": lambda n, pretrained: PreActResNet18(n, "cifar"),
@@ -79,6 +108,7 @@ MODELS = {
     "convnext_tiny": torchvision_model("convnext_tiny", "classifier.2"),
     "efficientnet_b0": torchvision_model("efficientnet_b0", "classifier.1"),
     "vit_b_16": torchvision_model("vit_b_16", "heads.head"),  # requiere --img-size 224
+    "texture_cnn": TextureCNN,
 }
 
 
