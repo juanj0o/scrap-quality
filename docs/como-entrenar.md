@@ -27,11 +27,13 @@ Si leer del ZIP resulta lento, se puede descomprimir y pasar `--data` con la car
 
 ## 3. Entrenar
 
-Prueba rápida, para comprobar que todo anda (pocos recortes, una época, sirve en una notebook):
+Prueba rápida con una época y hasta 50 recortes por clase de entrenamiento y validación.
 
 ```bash
-python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1 --workers 0
+python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1 --workers 0 --skip-test
 ```
+
+Con `--skip-test`, las métricas y predicciones finales corresponden a validación. En el laboratorio, usá `--device cuda --class-weights inverse` para probar la configuración del experimento I.
 
 Experimento I del artículo (PreActResNet18 desde cero, recortes, pesos por clase, 50 épocas, batch 32):
 
@@ -68,8 +70,8 @@ La mejor época se elige siempre con **validación**, nunca con test.
 
 En `experiments/<run_id>/` (ignorada por Git):
 
-- `config.json`: todos los argumentos, normalización, pesos por clase, cantidad de ejemplos, commit, versión de torch.
-- `history.csv`: por época, loss y accuracy de train y validación, más macro F1 y accuracy balanceada de validación. De acá salen las curvas que pide la consigna.
+- `config.json`: todos los argumentos, normalización, pesos por clase, cantidad de ejemplos, commit, versión de torch, hostname, dispositivo y tipo numérico.
+- `history.csv`: por época, loss y accuracy de train y validación, más macro F1 y accuracy balanceada de validación. `train_seconds` y `val_seconds` miden cada pasada por separado, incluida la carga de datos. De acá salen las curvas que pide la consigna.
 - `metrics.json`: mejor época, métricas de validación y test (accuracy, macro F1, accuracy balanceada, precisión/recall/F1 por clase, matriz de confusión) y latencia en ms por imagen.
 - `predictions.csv`: una fila por recorte de validación y test, con la clase real, la predicha, la confianza y la probabilidad de cada clase.
 - `best.pt`: pesos de la mejor época (para Grad-CAM, t-SNE, etc.).
