@@ -4,7 +4,7 @@ Ejemplo (experimento I del artículo):
     python -m scrap_quality.train --run-id exp-I-s0 --model preact_resnet18 --class-weights inverse
 
 Prueba rápida en una notebook (pocos recortes por clase, 1 época):
-    python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1
+    python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1 --skip-test
 
 Transfer learning desde ImageNet, controlado con --frozen-epochs (épocas con la red base congelada):
     extracción de características:  --pretrained --frozen-epochs 50 --epochs 50
@@ -17,6 +17,7 @@ Deja en experiments/<run_id>/: config.json, history.csv, metrics.json, predictio
 import argparse
 import csv
 import json
+import math
 import platform
 import random
 import subprocess
@@ -112,7 +113,11 @@ def run_epoch(model, loader, loss_fn, device, optimizer=None, frozen=False):
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
-            total_loss += loss.item() * len(y)
+            batch_loss = loss.item()
+            if not math.isfinite(batch_loss):
+                phase = "entrenamiento" if training else "evaluación"
+                raise FloatingPointError(f"Loss no finita durante {phase}, lote desde la posición {len(rows)}")
+            total_loss += batch_loss * len(y)
             rows += idx.tolist()
             targets += y.tolist()
             probs.append(torch.softmax(logits.detach().float(), dim=1).cpu())
@@ -200,6 +205,7 @@ def main(argv=None):
     parser.add_argument("--select-by", default="accuracy", choices=["accuracy", "macro_f1_present", "loss"],
                         help="métrica de validación para elegir la mejor época")
     parser.add_argument("--max-per-class", type=int, help="recortes por clase y split, para pruebas")
+    parser.add_argument("--skip-test", action="store_true", help="usar solo entrenamiento y validación")
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
@@ -218,8 +224,9 @@ def main(argv=None):
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Datos
+    eval_splits = ("val",) if args.skip_test else ("val", "test")
     rows = {split: read_manifest(args.manifest, split, labels, args.max_per_class, args.seed)
-            for split in ("train", "val", "test")}
+            for split in ("train", *eval_splits)}
     plain = transforms.Compose([transforms.Resize(args.img_size), transforms.ToTensor()])
     stats_source = DOESDataset(rows["train"], args.data, labels, plain)
     mean, std = IMAGENET_STATS if args.pretrained else channel_stats(stats_source, seed=args.seed)
@@ -227,9 +234,8 @@ def main(argv=None):
     augment = [transforms.RandomHorizontalFlip(), transforms.RandomVerticalFlip(), RandomRot90()]
     train_tf = transforms.Compose(base + (augment if args.augment == "flip_rot90" else []))
     eval_tf = transforms.Compose(base)
-    datasets = {"train": DOESDataset(rows["train"], args.data, labels, train_tf),
-                "val": DOESDataset(rows["val"], args.data, labels, eval_tf),
-                "test": DOESDataset(rows["test"], args.data, labels, eval_tf)}
+    datasets = {split: DOESDataset(split_rows, args.data, labels, train_tf if split == "train" else eval_tf)
+                for split, split_rows in rows.items()}
     loaders = {split: DataLoader(ds, batch_size=args.batch_size, shuffle=(split == "train"),
                                  num_workers=args.workers, persistent_workers=args.workers > 0)
                for split, ds in datasets.items()}
@@ -248,7 +254,10 @@ def main(argv=None):
               "class_weights": weights.tolist() if weights is not None else None,
               "parameters": {"total": n_params, "trainable_at_start": n_trainable},
               "n_samples": {split: len(ds) for split, ds in datasets.items()}, "git_commit": git_commit(),
-              "torch": torch.__version__, "python": platform.python_version()}
+              "torch": torch.__version__, "python": platform.python_version(),
+              "hostname": platform.node(), "dtype": str(next(model.parameters()).dtype).removeprefix("torch."),
+              "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+              "cuda": torch.version.cuda if device.type == "cuda" else None}
     (run_dir / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # 3. Entrenamiento, eligiendo la mejor época con validación
@@ -256,7 +265,8 @@ def main(argv=None):
     with open(run_dir / "history.csv", "w", newline="", encoding="utf-8") as handle:
         history = csv.writer(handle, lineterminator="\n")
         history.writerow(["epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
-                          "val_macro_f1_present", "val_balanced_accuracy", "seconds", "stage"])
+                          "val_macro_f1_present", "val_balanced_accuracy", "seconds", "stage",
+                          "train_seconds", "val_seconds"])
         for epoch in range(1, args.epochs + 1):
             frozen = epoch <= args.frozen_epochs
             if args.frozen_epochs and epoch == args.frozen_epochs + 1:
@@ -265,14 +275,17 @@ def main(argv=None):
                 optimizer = make_optimizer(model, args.optimizer, args.lr * args.finetune_lr_factor,
                                            args.weight_decay)
                 print(f"época {epoch}: se descongela la red base, lr {args.lr * args.finetune_lr_factor:g}", flush=True)
-            start = time.time()
+            start = time.perf_counter()
             train_loss, _, train_t, train_p = run_epoch(model, loaders["train"], loss_fn, device, optimizer, frozen)
+            val_start = time.perf_counter()
             val_loss, _, val_t, val_p = run_epoch(model, loaders["val"], loss_fn, device)
+            train_seconds = val_start - start
+            val_seconds = time.perf_counter() - val_start
             train_m, val_m = summarize(train_t, train_p, labels), summarize(val_t, val_p, labels)
             history.writerow([epoch, f"{train_loss:.5f}", f"{train_m['accuracy']:.5f}", f"{val_loss:.5f}",
                               f"{val_m['accuracy']:.5f}", f"{val_m['macro_f1_present']:.5f}",
-                              f"{val_m['balanced_accuracy']:.5f}", f"{time.time() - start:.1f}",
-                              "frozen" if frozen else "full"])
+                              f"{val_m['balanced_accuracy']:.5f}", f"{time.perf_counter() - start:.1f}",
+                              "frozen" if frozen else "full", f"{train_seconds:.3f}", f"{val_seconds:.3f}"])
             handle.flush()
             value = -val_loss if args.select_by == "loss" else val_m[args.select_by]
             if best_value is None or value > best_value:
@@ -280,22 +293,25 @@ def main(argv=None):
                 torch.save(model.state_dict(), run_dir / "best.pt")
             print(f"época {epoch}: train loss {train_loss:.4f} acc {train_m['accuracy']:.4f} | "
                   f"val loss {val_loss:.4f} acc {val_m['accuracy']:.4f} "
-                  f"macro F1 {val_m['macro_f1_present']:.4f} | {time.time() - start:.0f} s", flush=True)
+                  f"macro F1 {val_m['macro_f1_present']:.4f} | "
+                  f"train {train_seconds:.2f} s, val {val_seconds:.2f} s", flush=True)
 
-    # 4. Evaluación final del mejor modelo en validación y test
-    model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device))
+    # 4. Evaluación final del mejor modelo
+    model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device, weights_only=True))
     outputs, metrics = {}, {"run_id": args.run_id, "unit": "tile", "labels": labels, "best_epoch": best_epoch,
                             "select_by": args.select_by}
-    for split in ("val", "test"):
+    for split in eval_splits:
         loss, idx, targets, probs = run_epoch(model, loaders[split], loss_fn, device)
         outputs[split] = (idx, targets, probs)
         metrics[split] = {"n": len(idx), "loss": loss, **summarize(targets, probs, labels)}
     metrics["latency"] = measure_latency(model, device, args.img_size, args.batch_size)
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     write_predictions(run_dir / "predictions.csv", datasets, outputs, labels)
-    print(f"Mejor época {best_epoch}. Test: accuracy {metrics['test']['accuracy']:.4f}, "
-          f"macro F1 {metrics['test']['macro_f1_present']:.4f}, "
-          f"accuracy balanceada {metrics['test']['balanced_accuracy']:.4f}. Resultados en {run_dir}")
+    final_split = "Validación" if args.skip_test else "Test"
+    final_metrics = metrics[eval_splits[-1]]
+    print(f"Mejor época {best_epoch}. {final_split}: accuracy {final_metrics['accuracy']:.4f}, "
+          f"macro F1 {final_metrics['macro_f1_present']:.4f}, "
+          f"accuracy balanceada {final_metrics['balanced_accuracy']:.4f}. Resultados en {run_dir}")
 
 
 if __name__ == "__main__":
