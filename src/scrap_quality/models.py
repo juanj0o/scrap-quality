@@ -1,5 +1,6 @@
 """Registro de modelos. Para sumar uno nuevo, agregar una función a MODELS que reciba
-(num_classes, pretrained) y devuelva un nn.Module cuya salida sean logits."""
+(num_classes, pretrained) y devuelva un nn.Module cuya salida sean logits, con el atributo
+head_path apuntando a la capa de clasificación (la que se entrena cuando la red base está congelada)."""
 
 import torch.nn as nn
 import torch.nn.functional as F
@@ -44,6 +45,7 @@ class PreActResNet18(nn.Module):
         self.layers = nn.Sequential(*layers)
         self.bn = nn.BatchNorm2d(512)
         self.fc = nn.Linear(512, num_classes)
+        self.head_path = "fc"
 
     def forward(self, x):
         out = self.layers(self.stem(x))
@@ -66,6 +68,7 @@ def torchvision_model(name: str, head_path: str):
             parent[int(last)] = new
         else:
             setattr(parent, last, new)
+        model.head_path = head_path
         return model
 
     return build
@@ -82,7 +85,37 @@ MODELS = {
 }
 
 
+# modelos que solo se entrenan desde cero: no tienen pesos de ImageNet
+NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar"}
+
+
 def build_model(name: str, num_classes: int, pretrained: bool = False) -> nn.Module:
     if name not in MODELS:
         raise ValueError(f"modelo desconocido {name!r}; opciones: {sorted(MODELS)}")
+    if pretrained and name in NO_PRETRAINED:
+        raise ValueError(f"{name!r} no tiene pesos preentrenados: se entrena desde cero, sin --pretrained")
     return MODELS[name](num_classes, pretrained)
+
+
+def head_module(model: nn.Module) -> nn.Module:
+    """La capa de clasificación del modelo, según su head_path ('classifier.2' -> model.classifier[2])."""
+    module = model
+    for part in model.head_path.split("."):
+        module = module[int(part)] if part.isdigit() else getattr(module, part)
+    return module
+
+
+def set_backbone_trainable(model: nn.Module, trainable: bool) -> None:
+    """Congela o descongela todo salvo la capa de clasificación, que siempre se entrena."""
+    for p in model.parameters():
+        p.requires_grad = trainable
+    for p in head_module(model).parameters():
+        p.requires_grad = True
+
+
+def train_head_only(model: nn.Module) -> None:
+    """Modo de entrenamiento con la red base congelada: la red base queda en modo evaluación
+    (BatchNorm usa sus estadísticas de ImageNet y no las actualiza, dropout apagado) y solo la
+    capa de clasificación queda en modo entrenamiento."""
+    model.eval()
+    head_module(model).train()
