@@ -47,12 +47,25 @@ python -m scrap_quality.train --run-id focal-g2-s0 --model preact_resnet18 --cla
 
 Para que la comparación sea justa, la línea de base con cross-entropy tiene que usar el mismo `--select-by macro_f1_present`: si no, cambian dos cosas a la vez.
 
+Transfer learning desde ImageNet. Con `--frozen-epochs` se elige cuántas épocas iniciales se entrena solo la capa de clasificación, con la red base congelada:
+
+```bash
+# extracción de características: la red base queda congelada todo el entrenamiento
+python -m scrap_quality.train --run-id resnet18-frozen-s0 --model resnet18 --pretrained --frozen-epochs 50 --epochs 50
+# fine-tuning en dos etapas: 5 épocas solo la capa nueva, después toda la red con learning rate 10 veces menor
+python -m scrap_quality.train --run-id resnet18-ft-s0 --model resnet18 --pretrained --frozen-epochs 5 --epochs 50
+```
+
+Con la red base congelada, BatchNorm usa las estadísticas de ImageNet y no las actualiza, y el dropout queda apagado: la red base funciona como un extractor de características fijo. Al descongelar, el learning rate se multiplica por `--finetune-lr-factor` (0,1 por defecto) para no destruir lo aprendido en ImageNet con pasos grandes. La columna `stage` de `history.csv` indica qué épocas fueron congeladas.
+
 Opciones principales (`python -m scrap_quality.train --help` para todas):
 
 | Opción | Valores | Para qué |
 | --- | --- | --- |
 | `--model` | `preact_resnet18`, `preact_resnet18_cifar`, `resnet18`, `resnet50`, `convnext_tiny`, `efficientnet_b0`, `vit_b_16` | Arquitectura |
 | `--pretrained` | | Pesos de ImageNet (modelos de torchvision) y normalización de ImageNet |
+| `--frozen-epochs` | 0 por defecto | Épocas iniciales con la red base congelada. Igual a `--epochs`: extracción de características |
+| `--finetune-lr-factor` | 0,1 por defecto | Factor del learning rate al descongelar la red base |
 | `--class-weights` | `none`, `inverse` | Pesos por clase en la loss |
 | `--loss` | `ce`, `focal` | Loss (las nuevas se agregan en `build_loss`) |
 | `--focal-gamma` | 2 por defecto | Cuánto se reduce el peso de los ejemplos fáciles en la focal loss; 0 equivale a cross-entropy |

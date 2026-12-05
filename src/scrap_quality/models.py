@@ -1,5 +1,6 @@
 """Registro de modelos. Para sumar uno nuevo, agregar una función a MODELS que reciba
-(num_classes, pretrained) y devuelva un nn.Module cuya salida sean logits."""
+(num_classes, pretrained) y devuelva un nn.Module cuya salida sean logits, con el atributo
+head_path apuntando a la capa de clasificación (la que se entrena cuando la red base está congelada)."""
 
 import torch.nn as nn
 import torch.nn.functional as F
@@ -44,11 +45,40 @@ class PreActResNet18(nn.Module):
         self.layers = nn.Sequential(*layers)
         self.bn = nn.BatchNorm2d(512)
         self.fc = nn.Linear(512, num_classes)
+        self.head_path = "fc"
 
     def forward(self, x):
         out = self.layers(self.stem(x))
         out = F.adaptive_avg_pool2d(F.relu(self.bn(out)), 1).flatten(1)
         return self.fc(out)
+
+
+class TextureCNN(nn.Module):
+    """CNN del TP para clasificar recortes RGB de chatarra desde cero."""
+
+    def __init__(self, num_classes: int):
+        super().__init__()
+        blocks = []
+        in_channels = 3
+        for out_channels in (32, 64, 128, 256):
+            blocks.append(nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm2d(out_channels),
+                nn.ReLU(),
+                nn.MaxPool2d(2),
+            ))
+            in_channels = out_channels
+
+        self.features = nn.Sequential(*blocks)
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.dropout = nn.Dropout(p=0.3)
+        self.fc = nn.Linear(256, num_classes)
+        self.head_path = "fc"
+
+    def forward(self, x):
+        x = self.features(x)
+        x = self.pool(x).flatten(1)
+        return self.fc(self.dropout(x))
 
 
 def torchvision_model(name: str, head_path: str):
@@ -66,41 +96,14 @@ def torchvision_model(name: str, head_path: str):
             parent[int(last)] = new
         else:
             setattr(parent, last, new)
+        model.head_path = head_path
         return model
 
     return build
 
 
-class TextureCNN(nn.Module):
-
-    def __init__(self, num_classes: int, pretrained: bool = False):
-        super().__init__()
-
-        if pretrained:
-            raise ValueError("texture_cnn se entrena desde cero. Omití --pretrained.")
-
-        blocks = []
-        for in_channels, out_channels in [(3, 16), (16, 32), (32, 64)]:
-            block = nn.Sequential(
-                nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
-                nn.BatchNorm2d(out_channels),
-                nn.ReLU(),
-                nn.MaxPool2d(kernel_size=2),
-            )
-            blocks.append(block)
-
-        self.features = nn.Sequential(*blocks)
-        self.pool = nn.AdaptiveAvgPool2d(1)
-        self.fc = nn.Linear(64, num_classes)
-
-    def forward(self, x):
-        features = self.features(x)
-        pooled = self.pool(features).flatten(1)
-        return self.fc(pooled)
-
-
-
 MODELS = {
+    "texture_cnn": lambda n, pretrained: TextureCNN(n),
     "preact_resnet18": lambda n, pretrained: PreActResNet18(n, "imagenet"),
     "preact_resnet18_cifar": lambda n, pretrained: PreActResNet18(n, "cifar"),
     "resnet18": torchvision_model("resnet18", "fc"),
@@ -108,11 +111,40 @@ MODELS = {
     "convnext_tiny": torchvision_model("convnext_tiny", "classifier.2"),
     "efficientnet_b0": torchvision_model("efficientnet_b0", "classifier.1"),
     "vit_b_16": torchvision_model("vit_b_16", "heads.head"),  # requiere --img-size 224
-    "texture_cnn": TextureCNN,
 }
+
+
+# modelos que solo se entrenan desde cero: no tienen pesos de ImageNet
+NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar", "texture_cnn"}
 
 
 def build_model(name: str, num_classes: int, pretrained: bool = False) -> nn.Module:
     if name not in MODELS:
         raise ValueError(f"modelo desconocido {name!r}; opciones: {sorted(MODELS)}")
+    if pretrained and name in NO_PRETRAINED:
+        raise ValueError(f"{name!r} no tiene pesos preentrenados: se entrena desde cero, sin --pretrained")
     return MODELS[name](num_classes, pretrained)
+
+
+def head_module(model: nn.Module) -> nn.Module:
+    """La capa de clasificación del modelo, según su head_path ('classifier.2' -> model.classifier[2])."""
+    module = model
+    for part in model.head_path.split("."):
+        module = module[int(part)] if part.isdigit() else getattr(module, part)
+    return module
+
+
+def set_backbone_trainable(model: nn.Module, trainable: bool) -> None:
+    """Congela o descongela todo salvo la capa de clasificación, que siempre se entrena."""
+    for p in model.parameters():
+        p.requires_grad = trainable
+    for p in head_module(model).parameters():
+        p.requires_grad = True
+
+
+def train_head_only(model: nn.Module) -> None:
+    """Modo de entrenamiento con la red base congelada: la red base queda en modo evaluación
+    (BatchNorm usa sus estadísticas de ImageNet y no las actualiza, dropout apagado) y solo la
+    capa de clasificación queda en modo entrenamiento."""
+    model.eval()
+    head_module(model).train()

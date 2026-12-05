@@ -6,6 +6,11 @@ Ejemplo (experimento I del artículo):
 Prueba rápida en una notebook (pocos recortes por clase, 1 época):
     python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1
 
+Transfer learning desde ImageNet, controlado con --frozen-epochs (épocas con la red base congelada):
+    extracción de características:  --pretrained --frozen-epochs 50 --epochs 50
+    fine-tuning en dos etapas:      --pretrained --frozen-epochs 5 --epochs 50
+    (después de las épocas congeladas se descongela todo y el learning rate se multiplica por 0,1)
+
 Deja en experiments/<run_id>/: config.json, history.csv, metrics.json, predictions.csv y best.pt.
 """
 
@@ -26,7 +31,7 @@ from torchvision import transforms
 
 from scrap_quality.data import GRADES, LABELS_WITH_BG, DOESDataset, RandomRot90, channel_stats, read_manifest
 from scrap_quality.evaluation import classification_metrics
-from scrap_quality.models import MODELS, build_model
+from scrap_quality.models import MODELS, NO_PRETRAINED, build_model, set_backbone_trainable, train_head_only
 
 IMAGENET_STATS = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
@@ -88,11 +93,15 @@ def pick_device(name: str) -> torch.device:
     return torch.device("cpu")
 
 
-def run_epoch(model, loader, loss_fn, device, optimizer=None):
+def run_epoch(model, loader, loss_fn, device, optimizer=None, frozen=False):
     """Una pasada sobre loader. Con optimizer entrena; sin optimizer evalúa.
+    frozen: la red base está congelada y solo se entrena la capa de clasificación.
     Devuelve loss media, índices de fila, etiquetas reales y probabilidades."""
     training = optimizer is not None
-    model.train(training)
+    if training and frozen:
+        train_head_only(model)
+    else:
+        model.train(training)
     total_loss, rows, targets, probs = 0.0, [], [], []
     with torch.set_grad_enabled(training):
         for x, y, idx in loader:
@@ -108,6 +117,14 @@ def run_epoch(model, loader, loss_fn, device, optimizer=None):
             targets += y.tolist()
             probs.append(torch.softmax(logits.detach().float(), dim=1).cpu())
     return total_loss / len(rows), rows, targets, torch.cat(probs).numpy()
+
+
+def make_optimizer(model, name, lr, weight_decay):
+    """Optimizador solo sobre los parámetros que se entrenan (los congelados no reciben gradiente)."""
+    params = [p for p in model.parameters() if p.requires_grad]
+    if name == "adam":
+        return torch.optim.Adam(params, lr=lr, weight_decay=weight_decay)
+    return torch.optim.SGD(params, lr=lr, momentum=0.9, weight_decay=weight_decay)
 
 
 def summarize(targets, probs, labels):
@@ -172,6 +189,11 @@ def main(argv=None):
     parser.add_argument("--loss", default="ce", choices=["ce", "focal"])
     parser.add_argument("--focal-gamma", type=float, default=2.0,
                         help="gamma de la focal loss (0 = cross-entropy); el artículo original usa 2")
+    parser.add_argument("--frozen-epochs", type=int, default=0,
+                        help="épocas iniciales con la red base congelada (solo con --pretrained); "
+                             "si es igual a --epochs, es extracción de características")
+    parser.add_argument("--finetune-lr-factor", type=float, default=0.1,
+                        help="al descongelar la red base, el learning rate se multiplica por este factor")
     parser.add_argument("--class-weights", default="none", choices=["none", "inverse"])
     parser.add_argument("--augment", default="none", choices=["none", "flip_rot90"])
     parser.add_argument("--img-size", type=int, default=256)
@@ -182,6 +204,10 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
     args = parser.parse_args(argv)
+    if args.pretrained and args.model in NO_PRETRAINED:
+        parser.error(f"{args.model} no tiene pesos de ImageNet: se entrena desde cero, sin --pretrained")
+    if args.frozen_epochs and not args.pretrained:
+        parser.error("--frozen-epochs solo tiene sentido con --pretrained: congelar pesos aleatorios no aprende nada")
 
     random.seed(args.seed)
     np.random.seed(args.seed)
@@ -212,13 +238,15 @@ def main(argv=None):
     model = build_model(args.model, len(labels), args.pretrained).to(device)
     weights = class_weights(datasets["train"].targets(), len(labels), args.class_weights)
     loss_fn = build_loss(args.loss, weights.to(device) if weights is not None else None, args.focal_gamma)
-    if args.optimizer == "adam":
-        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    else:
-        optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
+    if args.frozen_epochs:
+        set_backbone_trainable(model, False)
+    optimizer = make_optimizer(model, args.optimizer, args.lr, args.weight_decay)
+    n_params = sum(p.numel() for p in model.parameters())
+    n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
 
     config = {**vars(args), "labels": labels, "device": str(device), "normalization": {"mean": mean, "std": std},
               "class_weights": weights.tolist() if weights is not None else None,
+              "parameters": {"total": n_params, "trainable_at_start": n_trainable},
               "n_samples": {split: len(ds) for split, ds in datasets.items()}, "git_commit": git_commit(),
               "torch": torch.__version__, "python": platform.python_version()}
     (run_dir / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -228,15 +256,23 @@ def main(argv=None):
     with open(run_dir / "history.csv", "w", newline="", encoding="utf-8") as handle:
         history = csv.writer(handle, lineterminator="\n")
         history.writerow(["epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
-                          "val_macro_f1_present", "val_balanced_accuracy", "seconds"])
+                          "val_macro_f1_present", "val_balanced_accuracy", "seconds", "stage"])
         for epoch in range(1, args.epochs + 1):
+            frozen = epoch <= args.frozen_epochs
+            if args.frozen_epochs and epoch == args.frozen_epochs + 1:
+                # segunda etapa: se descongela todo y se sigue con un learning rate menor
+                set_backbone_trainable(model, True)
+                optimizer = make_optimizer(model, args.optimizer, args.lr * args.finetune_lr_factor,
+                                           args.weight_decay)
+                print(f"época {epoch}: se descongela la red base, lr {args.lr * args.finetune_lr_factor:g}", flush=True)
             start = time.time()
-            train_loss, _, train_t, train_p = run_epoch(model, loaders["train"], loss_fn, device, optimizer)
+            train_loss, _, train_t, train_p = run_epoch(model, loaders["train"], loss_fn, device, optimizer, frozen)
             val_loss, _, val_t, val_p = run_epoch(model, loaders["val"], loss_fn, device)
             train_m, val_m = summarize(train_t, train_p, labels), summarize(val_t, val_p, labels)
             history.writerow([epoch, f"{train_loss:.5f}", f"{train_m['accuracy']:.5f}", f"{val_loss:.5f}",
                               f"{val_m['accuracy']:.5f}", f"{val_m['macro_f1_present']:.5f}",
-                              f"{val_m['balanced_accuracy']:.5f}", f"{time.time() - start:.1f}"])
+                              f"{val_m['balanced_accuracy']:.5f}", f"{time.time() - start:.1f}",
+                              "frozen" if frozen else "full"])
             handle.flush()
             value = -val_loss if args.select_by == "loss" else val_m[args.select_by]
             if best_value is None or value > best_value:
