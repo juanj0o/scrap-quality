@@ -1,0 +1,47 @@
+{
+  "run_id": "does-i-full-cuda-s0-7fbf039",
+  "epochs": 50,
+  "best_epoch": 34,
+  "best_validation_accuracy": 0.9480396787907416,
+  "test_predictions_verified": 8131,
+  "test_accuracy": 0.6822039109580618,
+  "paper_accuracy": 0.6809,
+  "difference_percentage_points": 0.13039109580618158,
+  "test_macro_f1_eight_grades": 0.6552265022656161,
+  "test_recall_and_support": {
+    "E1": {
+      "recall": 0.4213759213759214,
+      "support": 1628
+    },
+    "E2": {
+      "recall": 0.5358255451713395,
+      "support": 642
+    },
+    "E3": {
+      "recall": 0.9236224768139661,
+      "support": 1833
+    },
+    "E5H": {
+      "recall": 0.4881450488145049,
+      "support": 717
+    },
+    "E6": {
+      "recall": 0.9092609915809168,
+      "support": 1069
+    },
+    "E8": {
+      "recall": 0.9093851132686084,
+      "support": 927
+    },
+    "E40": {
+      "recall": 0.2235294117647059,
+      "support": 680
+    },
+    "EHRB": {
+      "recall": 0.7984251968503937,
+      "support": 635
+    }
+  },
+  "elapsed_seconds": 3561,
+  "checkpoint_reloaded": true
+}
