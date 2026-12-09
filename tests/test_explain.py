@@ -179,7 +179,7 @@ def test_explain_confusions_end_to_end(tmp_path, method):
         ("test/tiles/E2/2", "test", "E2", "E2", 0.7)])
     out = explain_confusions(str(run), method, per_pair=2)
     assert (out / f"{method}_confusiones.png").exists()
-    with open(out / "confusions.csv") as handle:
+    with open(out / f"{method}_confusions.csv") as handle:
         rows = list(csv.DictReader(handle))
     assert [r["kind"] for r in rows] == ["referencia", "error", "error"]
     errors = [r for r in rows if r["kind"] == "error"]

@@ -54,6 +54,13 @@ Data augmentation para las clases muy desbalanceadas. En el entrenamiento hay 34
 - `--augment-classes E40,E5H`: aplica la aumentación solo a esas clases; las demás se ven sin cambios. Las transformaciones son geométricas (espejos, giros de 90° y, con `flip_rot90_crop`, un zoom del 60 % al 100 % del área). El color no se toca, porque el color y el óxido distinguen un grado de otro.
 - `--sampler sqrt`: sobremuestrea las clases raras. Cada recorte sale con probabilidad proporcional a 1/√n de su clase. Por época, E40 pasa de verse 211 veces a unas 1.720 (8 veces cada recorte, cada una con otra transformación) y E5H de 748 a unas 3.240. `--sampler balanced` iguala todas las clases, pero cada recorte de E40 se repetiría unas 49 veces por época: riesgo alto de memorizarlos. La época dura lo mismo que sin sobremuestreo.
 
+**Todo de una vez:** `scripts/pedidos_profe.sh` hace los mapas de las confusiones del experimento I, las dos corridas de abajo y los mapas de esas corridas, y empaqueta todo en `resultados-pedidos-profe.tar.gz`. Si se vuelve a lanzar, saltea las corridas que ya terminaron:
+
+```bash
+nohup bash scripts/pedidos_profe.sh data/does-v1/DOES.zip <carpeta de does-i-full-cuda-s0-7fbf039> > pedidos_profe.log 2>&1 &
+tail -f pedidos_profe.log
+```
+
 Las dos corridas que comparamos contra el experimento I (cada una tarda alrededor de una hora en la GPU del laboratorio):
 
 ```bash
@@ -154,7 +161,7 @@ Toma los 6 pares real → predicha con más errores del test. En el experimento 
 
 - `<método>_confusiones.png`: una fila por par. Es la figura para el informe.
 - `<método>_confusiones/<sample>.png`: cada error por separado: la imagen, el mapa de la clase dicha y el de la clase real.
-- `confusions.csv`: los ejemplos, con la probabilidad que le dio a la clase real (`prob_true`) y la correlación entre los dos mapas (`map_correlation`). Una correlación cercana a 1 indica que las dos clases se apoyan en las mismas zonas y difieren en cuánto las pesan; una correlación baja indica que buscan cosas en lugares distintos.
+- `<método>_confusions.csv`: los ejemplos, con la probabilidad que le dio a la clase real (`prob_true`) y la correlación entre los dos mapas (`map_correlation`). Una correlación cercana a 1 indica que las dos clases se apoyan en las mismas zonas y difieren en cuánto las pesan; una correlación baja indica que buscan cosas en lugares distintos.
 
 Los mapas muestran qué zonas suben el puntaje de la clase predicha. Sirven para detectar atajos (fondo, contenedor, iluminación), pero no prueban causalidad.
 

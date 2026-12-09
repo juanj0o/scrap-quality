@@ -14,7 +14,7 @@ Modo confusiones (qué mira cuando se equivoca):
     para los errores de mayor confianza de cada par, dibuja dos mapas sobre la misma imagen:
     qué zonas empujaron a la clase que dijo y qué zonas eran evidencia de la clase real. Al
     principio de cada fila va un acierto de la clase predicha, como referencia de cómo la mira
-    cuando acierta. Deja <method>_confusiones.png, <method>_confusiones/ y confusions.csv.
+    cuando acierta. Deja <method>_confusiones.png, <method>_confusiones/ y <method>_confusions.csv.
 
 Deja en <run>/explain/:
     examples.csv               ejemplos elegidos, con predicción, confianza, método y capa
@@ -285,7 +285,7 @@ def explain_confusions(run_dir: str, method: str = "layercam", pairs: list[tuple
 
     fields = ["pair", "pair_errors", "kind", "sample_id", "true_label", "pred_label", "confidence", "prob_true",
               "map_correlation", "method", "layer", "file"]
-    with open(out / "confusions.csv", "w", newline="", encoding="utf-8") as handle:
+    with open(out / f"{method}_confusions.csv", "w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
         writer.writeheader()
         writer.writerows(examples)
