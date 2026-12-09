@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Corre todo lo que pidió el profesor en la defensa y junta los resultados en un solo archivo.
 #
-#   bash scripts/pedidos_profe.sh <DOES.zip> <carpeta de la corrida does-i-full-cuda-s0-7fbf039>
+#   bash scripts/pedidos_profe.sh <DOES.zip> [carpeta de la corrida does-i-full-cuda-s0-7fbf039]
 #
+# Sin la carpeta de la corrida del experimento I, saltea sus mapas y hace el resto.
 # 1. Mapas Grad-CAM y LayerCAM de las confusiones sobre la corrida del experimento I (minutos).
 # 2. Dos corridas con data augmentation en E40 y E5H (alrededor de una hora cada una en GPU).
 # 3. Los mismos mapas sobre las corridas nuevas, para ver si cambió lo que mira.
@@ -17,21 +18,23 @@
 # EXTRA (argumentos que se agregan a cada entrenamiento, p. ej. para una prueba rápida).
 set -euo pipefail
 
-if [ $# -ne 2 ]; then
-  sed -n 2,4p "$0"
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  sed -n 2,6p "$0"
   exit 1
 fi
 DATA=$1
-BASE_RUN=$2
+BASE_RUN=${2:-}
 OUT=${OUT:-experiments}
 DEVICE=${DEVICE:-cuda}
 EXTRA=${EXTRA:-}
 MANIFEST=${MANIFEST:-manifests/does-v1/tiles.csv}
 PY=${PYTHON:-python}
 
-for f in best.pt predictions.csv config.json metrics.json; do
-  [ -f "$BASE_RUN/$f" ] || { echo "falta $BASE_RUN/$f"; exit 1; }
-done
+if [ -n "$BASE_RUN" ]; then
+  for f in best.pt predictions.csv config.json metrics.json; do
+    [ -f "$BASE_RUN/$f" ] || { echo "falta $BASE_RUN/$f"; exit 1; }
+  done
+fi
 [ -f "$DATA" ] || [ -d "$DATA" ] || { echo "no encuentro el dataset en $DATA"; exit 1; }
 
 explain() {
@@ -58,7 +61,7 @@ train() {
   $PY -m scrap_quality.train --run-id "$run_id" "${COMMON[@]}" "$@" $EXTRA
 }
 
-explain "$BASE_RUN"
+[ -n "$BASE_RUN" ] && explain "$BASE_RUN"
 # 1. igual que el experimento I más aumentación en E40 y E5H: cambia una sola cosa
 train does-i-augrare-s0 --class-weights inverse
 # 2. sobremuestreo con aumentación en lugar de pesos en la loss
@@ -69,7 +72,7 @@ explain "$OUT/does-i-augrare-sqrt-s0"
 # best.pt pesa ~1,5 MB: va también, así los mapas se pueden volver a hacer en otra compu
 PACK=$(mktemp -d)
 mkdir -p "$PACK/resultados-pedidos-profe"
-for run in "$BASE_RUN" "$OUT/does-i-augrare-s0" "$OUT/does-i-augrare-sqrt-s0"; do
+for run in ${BASE_RUN:+"$BASE_RUN"} "$OUT/does-i-augrare-s0" "$OUT/does-i-augrare-sqrt-s0"; do
   name=$(basename "$run")
   [ "$run" = "$BASE_RUN" ] && name=does-i-full-cuda-s0-7fbf039
   mkdir -p "$PACK/resultados-pedidos-profe/$name"
