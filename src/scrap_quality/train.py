@@ -6,6 +6,10 @@ Ejemplo (experimento I del artículo):
 Prueba rápida en una notebook (pocos recortes por clase, 1 época):
     python -m scrap_quality.train --run-id prueba --max-per-class 50 --epochs 1 --skip-test
 
+Desbalance con data augmentation dirigida a las clases raras y sobremuestreo:
+    --augment flip_rot90_crop --augment-classes E40,E5H --sampler sqrt
+    (las clases raras salen más seguido y cada repetición llega con otro giro, espejo o recorte)
+
 Transfer learning desde ImageNet, controlado con --frozen-epochs (épocas con la red base congelada):
     extracción de características:  --pretrained --frozen-epochs 50 --epochs 50
     fine-tuning en dos etapas:      --pretrained --frozen-epochs 5 --epochs 50
@@ -27,14 +31,37 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision import transforms
 
-from scrap_quality.data import GRADES, LABELS_WITH_BG, DOESDataset, RandomRot90, channel_stats, read_manifest
+from scrap_quality.data import (GRADES, LABELS_WITH_BG, DOESDataset, RandomRot90, channel_stats, read_manifest,
+                                sample_weights)
 from scrap_quality.evaluation import classification_metrics
 from scrap_quality.models import MODELS, NO_PRETRAINED, build_model, set_backbone_trainable, train_head_only
 
 IMAGENET_STATS = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+AUGMENTS = ("none", "flip_rot90", "flip_rot90_crop")
+
+
+def build_augment(name: str, img_size: int):
+    """Transformaciones geométricas sobre el tensor ya normalizado. No se toca el color:
+    el color y el óxido son parte de lo que distingue un grado de otro."""
+    if name == "none":
+        return None
+    steps = [transforms.RandomHorizontalFlip(), transforms.RandomVerticalFlip(), RandomRot90()]
+    if name == "flip_rot90_crop":
+        # zoom moderado: un recorte del 60 % al 100 % del área, vuelto al tamaño original
+        steps.append(transforms.RandomResizedCrop(img_size, scale=(0.6, 1.0), ratio=(1.0, 1.0), antialias=True))
+    return transforms.Compose(steps)
+
+
+def expected_draws(targets: list[int], weights: list[float] | None, labels: list[str]) -> dict[str, float]:
+    """Cuántos recortes de cada clase se esperan por época con el muestreo elegido."""
+    totals = {label: 0.0 for label in labels}
+    for t, w in zip(targets, weights or [1.0] * len(targets)):
+        totals[labels[t]] += w
+    scale = len(targets) / sum(totals.values())
+    return {label: round(v * scale, 1) for label, v in totals.items() if v}
 
 
 class FocalLoss(nn.Module):
@@ -200,7 +227,12 @@ def main(argv=None):
     parser.add_argument("--finetune-lr-factor", type=float, default=0.1,
                         help="al descongelar la red base, el learning rate se multiplica por este factor")
     parser.add_argument("--class-weights", default="none", choices=["none", "inverse"])
-    parser.add_argument("--augment", default="none", choices=["none", "flip_rot90"])
+    parser.add_argument("--augment", default="none", choices=AUGMENTS,
+                        help="flip_rot90: espejos y giros de 90°; flip_rot90_crop: además un zoom aleatorio")
+    parser.add_argument("--augment-classes",
+                        help="clases a aumentar separadas por coma, p. ej. E40,E5H (por defecto, todas)")
+    parser.add_argument("--sampler", default="shuffle", choices=["shuffle", "sqrt", "balanced"],
+                        help="sqrt o balanced: sobremuestrear las clases raras en entrenamiento")
     parser.add_argument("--img-size", type=int, default=256)
     parser.add_argument("--select-by", default="accuracy", choices=["accuracy", "macro_f1_present", "loss"],
                         help="métrica de validación para elegir la mejor época")
@@ -215,11 +247,22 @@ def main(argv=None):
     if args.frozen_epochs and not args.pretrained:
         parser.error("--frozen-epochs solo tiene sentido con --pretrained: congelar pesos aleatorios no aprende nada")
 
+    labels = LABELS_WITH_BG if args.labels == "with_bg" else GRADES
+    augment_labels = None
+    if args.augment_classes:
+        augment_labels = [c.strip() for c in args.augment_classes.split(",") if c.strip()]
+        unknown = sorted(set(augment_labels) - set(labels))
+        if unknown:
+            parser.error(f"--augment-classes: clases desconocidas {unknown}; opciones: {labels}")
+        if args.augment == "none":
+            parser.error("--augment-classes necesita un --augment distinto de none")
+    if args.sampler != "shuffle" and args.class_weights != "none":
+        print("aviso: sobremuestreo y pesos inversos juntos corrigen el desbalance dos veces", flush=True)
+
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     device = pick_device(args.device)
-    labels = LABELS_WITH_BG if args.labels == "with_bg" else GRADES
     run_dir = Path(args.out) / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -231,18 +274,27 @@ def main(argv=None):
     stats_source = DOESDataset(rows["train"], args.data, labels, plain)
     mean, std = IMAGENET_STATS if args.pretrained else channel_stats(stats_source, seed=args.seed)
     base = [transforms.Resize(args.img_size), transforms.ToTensor(), transforms.Normalize(mean, std)]
-    augment = [transforms.RandomHorizontalFlip(), transforms.RandomVerticalFlip(), RandomRot90()]
-    train_tf = transforms.Compose(base + (augment if args.augment == "flip_rot90" else []))
-    eval_tf = transforms.Compose(base)
-    datasets = {split: DOESDataset(split_rows, args.data, labels, train_tf if split == "train" else eval_tf)
+    base_tf = transforms.Compose(base)
+    augment = build_augment(args.augment, args.img_size)
+    datasets = {split: DOESDataset(split_rows, args.data, labels, base_tf,
+                                   augment if split == "train" else None, augment_labels)
                 for split, split_rows in rows.items()}
-    loaders = {split: DataLoader(ds, batch_size=args.batch_size, shuffle=(split == "train"),
+    train_targets = datasets["train"].targets()
+    draw_weights = sample_weights(train_targets, args.sampler)
+    sampler = None
+    if draw_weights is not None:
+        # tantos sorteos por época como recortes hay: la época dura lo mismo que sin sobremuestreo
+        sampler = WeightedRandomSampler(draw_weights, num_samples=len(train_targets), replacement=True,
+                                        generator=torch.Generator().manual_seed(args.seed))
+    loaders = {split: DataLoader(ds, batch_size=args.batch_size,
+                                 shuffle=(split == "train" and sampler is None),
+                                 sampler=sampler if split == "train" else None,
                                  num_workers=args.workers, persistent_workers=args.workers > 0)
                for split, ds in datasets.items()}
 
     # 2. Modelo, loss y optimizador
     model = build_model(args.model, len(labels), args.pretrained).to(device)
-    weights = class_weights(datasets["train"].targets(), len(labels), args.class_weights)
+    weights = class_weights(train_targets, len(labels), args.class_weights)
     loss_fn = build_loss(args.loss, weights.to(device) if weights is not None else None, args.focal_gamma)
     if args.frozen_epochs:
         set_backbone_trainable(model, False)
@@ -253,7 +305,9 @@ def main(argv=None):
     config = {**vars(args), "labels": labels, "device": str(device), "normalization": {"mean": mean, "std": std},
               "class_weights": weights.tolist() if weights is not None else None,
               "parameters": {"total": n_params, "trainable_at_start": n_trainable},
-              "n_samples": {split: len(ds) for split, ds in datasets.items()}, "git_commit": git_commit(),
+              "n_samples": {split: len(ds) for split, ds in datasets.items()},
+              "train_draws_per_epoch": expected_draws(train_targets, draw_weights, labels),
+              "git_commit": git_commit(),
               "torch": torch.__version__, "python": platform.python_version(),
               "hostname": platform.node(), "dtype": str(next(model.parameters()).dtype).removeprefix("torch."),
               "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,

@@ -7,6 +7,15 @@ Los ejemplos se eligen con una regla fija ANTES de calcular los mapas (no se eli
 los mapas): para cada clase real del test, los `per-class` aciertos y los `per-class` errores
 con mayor confianza, desempatando por sample_id. Quedan en explain/examples.csv.
 
+Modo confusiones (qué mira cuando se equivoca):
+    python -m scrap_quality.explain experiments/exp-I-s0 --method layercam --confusions --top-pairs 6
+
+    Toma los pares real → predicha con más errores del test (o los de --pairs E1:E3,E40:E5H) y,
+    para los errores de mayor confianza de cada par, dibuja dos mapas sobre la misma imagen:
+    qué zonas empujaron a la clase que dijo y qué zonas eran evidencia de la clase real. Al
+    principio de cada fila va un acierto de la clase predicha, como referencia de cómo la mira
+    cuando acierta. Deja <method>_confusiones.png, <method>_confusiones/ y confusions.csv.
+
 Deja en <run>/explain/:
     examples.csv               ejemplos elegidos, con predicción, confianza, método y capa
     <method>_grid.png          grilla: por clase, aciertos y errores con su mapa superpuesto
@@ -124,6 +133,165 @@ def overlay(image: np.ndarray, cam: np.ndarray, alpha: float = 0.45) -> np.ndarr
     return (1 - alpha) * image + alpha * heat
 
 
+def load_run(run: Path, method: str, layer: str | None, device: str):
+    """Config, etiquetas, capa y CAM sobre el mejor checkpoint (best.pt) de la corrida."""
+    config = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    labels = json.loads((run / "metrics.json").read_text(encoding="utf-8"))["labels"]
+    layer = layer or TARGET_LAYERS.get(config["model"])
+    if layer is None:
+        raise ValueError(f"sin capa por defecto para {config['model']!r}: pasar --layer "
+                         "(para vit_b_16 corresponde attention rollout)")
+    model = build_model(config["model"], len(labels), pretrained=False)
+    model.load_state_dict(torch.load(run / "best.pt", map_location=device))
+    model.to(device)
+    return config, labels, layer, CAM(model, resolve_layer(model, layer), method)
+
+
+def examples_dataset(examples: list[dict], config: dict, labels: list[str], manifest: str | None,
+                     data: str | None):
+    """Imágenes de los ejemplos sin normalizar (para dibujarlas) y la normalización del modelo."""
+    with open(manifest or config["manifest"], encoding="utf-8") as handle:
+        by_id = {r["sample_id"]: r for r in csv.DictReader(handle)}
+    rows = [by_id[e["sample_id"]] for e in examples]
+    plain = transforms.Compose([transforms.Resize(config["img_size"]), transforms.ToTensor()])
+    normalize = transforms.Normalize(config["normalization"]["mean"], config["normalization"]["std"])
+    return DOESDataset(rows, data or config["data"], labels, plain), normalize
+
+
+def parse_pairs(text: str) -> list[tuple[str, str]]:
+    """'E1:E3,E40:E5H' -> [('E1', 'E3'), ('E40', 'E5H')] (real : predicha)."""
+    pairs = []
+    for item in text.split(","):
+        true, sep, pred = item.strip().partition(":")
+        if not sep or not true or not pred or true == pred:
+            raise ValueError(f"par inválido {item!r}: usar REAL:PREDICHA, p. ej. E1:E3")
+        pairs.append((true.strip(), pred.strip()))
+    return pairs
+
+
+def select_confusions(predictions_csv: str, pairs: list[tuple[str, str]] | None = None, top_pairs: int = 6,
+                      per_pair: int = 2, split: str = "test") -> list[dict]:
+    """Regla fija, sin mirar los mapas. Sin pairs, los top_pairs pares real → predicha con más
+    errores. Por par: un acierto de la clase predicha (referencia, el de mayor confianza) y los
+    per_pair errores de mayor confianza. Desempata por sample_id."""
+    with open(predictions_csv, encoding="utf-8") as handle:
+        rows = [r for r in csv.DictReader(handle) if r["split"] == split]
+    counts: dict[tuple[str, str], int] = {}
+    for r in rows:
+        if r["pred_label"] != r["true_label"]:
+            key = (r["true_label"], r["pred_label"])
+            counts[key] = counts.get(key, 0) + 1
+    if pairs is None:
+        pairs = sorted(counts, key=lambda k: (-counts[k], k))[:top_pairs]
+    by_confidence = lambda r: (-float(r["confidence"]), r["sample_id"])
+    chosen = []
+    for true, pred in pairs:
+        tag = {"pair": f"{true}→{pred}", "pair_errors": counts.get((true, pred), 0)}
+        hits = sorted((r for r in rows if r["true_label"] == pred == r["pred_label"]), key=by_confidence)
+        chosen += [{**r, **tag, "kind": "referencia"} for r in hits[:1]]
+        errors = sorted((r for r in rows if r["true_label"] == true and r["pred_label"] == pred), key=by_confidence)
+        chosen += [{**r, **tag, "kind": "error"} for r in errors[:per_pair]]
+    return chosen
+
+
+def map_correlation(a: torch.Tensor, b: torch.Tensor) -> float:
+    """Correlación de Pearson entre dos mapas: cerca de 1, las dos clases se apoyan en las mismas zonas."""
+    a, b = a.flatten() - a.mean(), b.flatten() - b.mean()
+    denominator = (a.norm() * b.norm()).item()
+    return float((a @ b).item() / denominator) if denominator > 0 else float("nan")
+
+
+def explain_confusions(run_dir: str, method: str = "layercam", pairs: list[tuple[str, str]] | None = None,
+                       top_pairs: int = 6, per_pair: int = 2, data: str | None = None, manifest: str | None = None,
+                       layer: str | None = None, device: str = "cpu") -> Path:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    run = Path(run_dir)
+    config, labels, layer, cam = load_run(run, method, layer, device)
+    if pairs:
+        unknown = sorted({c for pair in pairs for c in pair} - set(labels))
+        if unknown:
+            raise ValueError(f"clases desconocidas en --pairs: {unknown}; opciones: {labels}")
+    examples = select_confusions(str(run / "predictions.csv"), pairs, top_pairs, per_pair)
+    if not examples:
+        raise ValueError("no hay errores en el test para los pares pedidos")
+    dataset, normalize = examples_dataset(examples, config, labels, manifest, data)
+
+    out = run / "explain"
+    folder = f"{method}_confusiones"
+    (out / folder).mkdir(parents=True, exist_ok=True)
+    pair_names = list(dict.fromkeys(e["pair"] for e in examples))
+    columns = 1 + 2 * per_pair
+    fig, axes = plt.subplots(len(pair_names), columns, figsize=(2.2 * columns, 2.5 * len(pair_names)),
+                             squeeze=False)
+    for ax in axes.flat:
+        ax.set_axis_off()
+    next_column = {name: 1 for name in pair_names}
+
+    for example, (image, _, _) in zip(examples, dataset):
+        x = normalize(image)[None].to(device)
+        picture = image.permute(1, 2, 0).numpy()
+        true, pred = example["true_label"], example["pred_label"]
+        row = pair_names.index(example["pair"])
+        name = example["sample_id"].replace("/", "_")
+        example.update({"method": method, "layer": layer})
+        pred_map, probs = cam(x, torch.tensor([labels.index(pred)], device=device))
+        if example["kind"] == "referencia":
+            ax = axes[row, 0]
+            ax.imshow(overlay(picture, pred_map[0].cpu().numpy()))
+            ax.set_title(f"referencia: {pred} bien\nmapa de {pred}", fontsize=8, color="tab:green")
+            continue
+
+        true_map, _ = cam(x, torch.tensor([labels.index(true)], device=device))
+        p_true = probs[0, labels.index(true)].item()
+        example.update({"prob_true": f"{p_true:.5f}", "map_correlation": f"{map_correlation(pred_map, true_map):.3f}",
+                        "file": f"{folder}/{name}.png"})
+        maps = ((pred_map, f"dijo {pred} ({float(example['confidence']):.2f})"),
+                (true_map, f"era {true} ({p_true:.2f})"))
+
+        single, panels = plt.subplots(1, 3, figsize=(9, 3.3))
+        panels[0].imshow(picture)
+        panels[0].set_title(f"real {true}", fontsize=9)
+        for panel, (m, title) in zip(panels[1:], maps):
+            panel.imshow(overlay(picture, m[0].cpu().numpy()))
+            panel.set_title(title, fontsize=9)
+        for panel in panels:
+            panel.set_axis_off()
+        single.suptitle(f"{example['pair']} · {method} en {layer} · correlación entre mapas "
+                        f"{example['map_correlation']}", fontsize=9)
+        single.tight_layout()
+        single.savefig(out / example["file"], dpi=150)
+        plt.close(single)
+
+        column = next_column[example["pair"]]
+        next_column[example["pair"]] += 2
+        for offset, (m, title) in enumerate(maps):
+            ax = axes[row, column + offset]
+            ax.imshow(overlay(picture, m[0].cpu().numpy()))
+            ax.set_title(title, fontsize=8, color="tab:red" if offset == 0 else "tab:blue")
+        if column == 1:  # nombre del par y cantidad de errores, a la izquierda de la fila
+            axes[row, 0].text(-0.08, 0.5, f"{example['pair']}\n({example['pair_errors']} errores)", fontsize=8,
+                              rotation=90, va="center", ha="right", transform=axes[row, 0].transAxes)
+
+    fig.suptitle(f"{run.name} · {method} en {layer} · errores más confiados por par real → predicha\n"
+                 "rojo: lo que empujó a la clase que dijo · azul: lo que era evidencia de la clase real",
+                 fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out / f"{method}_confusiones.png", dpi=150)
+    plt.close(fig)
+
+    fields = ["pair", "pair_errors", "kind", "sample_id", "true_label", "pred_label", "confidence", "prob_true",
+              "map_correlation", "method", "layer", "file"]
+    with open(out / "confusions.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(examples)
+    return out
+
+
 def explain_run(run_dir: str, method: str = "gradcam", per_class: int = 2, data: str | None = None,
                 manifest: str | None = None, layer: str | None = None, device: str = "cpu") -> Path:
     import matplotlib
@@ -132,26 +300,9 @@ def explain_run(run_dir: str, method: str = "gradcam", per_class: int = 2, data:
     import matplotlib.pyplot as plt
 
     run = Path(run_dir)
-    config = json.loads((run / "config.json").read_text(encoding="utf-8"))
-    labels = json.loads((run / "metrics.json").read_text(encoding="utf-8"))["labels"]
-    layer = layer or TARGET_LAYERS.get(config["model"])
-    if layer is None:
-        raise ValueError(f"sin capa por defecto para {config['model']!r}: pasar --layer "
-                         "(para vit_b_16 corresponde attention rollout)")
-
-    model = build_model(config["model"], len(labels), pretrained=False)
-    model.load_state_dict(torch.load(run / "best.pt", map_location=device))
-    model.to(device)
-    cam = CAM(model, resolve_layer(model, layer), method)
-
+    config, labels, layer, cam = load_run(run, method, layer, device)
     examples = select_examples(str(run / "predictions.csv"), per_class)
-    with open(manifest or config["manifest"], encoding="utf-8") as handle:
-        by_id = {r["sample_id"]: r for r in csv.DictReader(handle)}
-    rows = [by_id[e["sample_id"]] for e in examples]
-    size = config["img_size"]
-    plain = transforms.Compose([transforms.Resize(size), transforms.ToTensor()])
-    normalize = transforms.Normalize(config["normalization"]["mean"], config["normalization"]["std"])
-    dataset = DOESDataset(rows, data or config["data"], labels, plain)
+    dataset, normalize = examples_dataset(examples, config, labels, manifest, data)
 
     out = run / "explain"
     (out / method).mkdir(parents=True, exist_ok=True)
@@ -211,8 +362,21 @@ def main(argv=None):
     parser.add_argument("--manifest", help="manifiesto de recortes (por defecto, el de config.json)")
     parser.add_argument("--layer", help="capa objetivo, p. ej. 'layer4.-1' (por defecto según el modelo)")
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--confusions", action="store_true",
+                        help="modo confusiones: por par real → predicha, mapas de las dos clases")
+    parser.add_argument("--pairs", help="pares REAL:PREDICHA separados por coma, p. ej. E1:E3,E40:E5H")
+    parser.add_argument("--top-pairs", type=int, default=6, help="sin --pairs, cuántos pares con más errores")
+    parser.add_argument("--per-pair", type=int, default=2, help="errores por par")
     args = parser.parse_args(argv)
-    out = explain_run(args.run_dir, args.method, args.per_class, args.data, args.manifest, args.layer, args.device)
+    if args.pairs and not args.confusions:
+        parser.error("--pairs va con --confusions")
+    if args.confusions:
+        pairs = parse_pairs(args.pairs) if args.pairs else None
+        out = explain_confusions(args.run_dir, args.method, pairs, args.top_pairs, args.per_pair, args.data,
+                                 args.manifest, args.layer, args.device)
+    else:
+        out = explain_run(args.run_dir, args.method, args.per_class, args.data, args.manifest, args.layer,
+                          args.device)
     print(f"Mapas en {out}")
 
 
