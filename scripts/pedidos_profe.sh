@@ -6,14 +6,11 @@
 # Sin la carpeta de la corrida del experimento I, saltea sus mapas y hace el resto.
 # 1. Mapas Grad-CAM y LayerCAM de las confusiones sobre la corrida del experimento I (minutos).
 # 2. Dos corridas con data augmentation en E40 y E5H (alrededor de una hora cada una en GPU).
-# 3. Los mismos mapas sobre las corridas nuevas, para ver si cambió lo que mira.
+# 3. Mapas de las confusiones más frecuentes de cada corrida nueva.
 # 4. Empaqueta todo en resultados-pedidos-profe.tar.gz.
 #
-# Para que siga si se corta la conexión al servidor:
-#   nohup bash scripts/pedidos_profe.sh <zip> <corrida> > pedidos_profe.log 2>&1 &
-#   tail -f pedidos_profe.log
-#
-# Si se corta a mitad, volver a lanzarlo: saltea las corridas que ya terminaron.
+# Volver a lanzarlo con los mismos argumentos reutiliza las corridas completas.
+# Reservá un OUT distinto para cada configuración de prueba.
 # Variables opcionales: OUT (carpeta de salida, por defecto experiments), DEVICE (cuda),
 # EXTRA (argumentos que se agregan a cada entrenamiento, p. ej. para una prueba rápida).
 set -euo pipefail
@@ -26,7 +23,20 @@ DATA=$1
 BASE_RUN=${2:-}
 OUT=${OUT:-experiments}
 DEVICE=${DEVICE:-cuda}
-EXTRA=${EXTRA:-}
+extra_args=()
+if [ -n "${EXTRA:-}" ]; then
+  read -r -a extra_args <<< "$EXTRA"
+  for arg in "${extra_args[@]}"; do
+    case "$arg" in
+      --skip-test)
+        echo "Los mapas requieren test. Usá scrap_quality.train para --skip-test." >&2
+        exit 1 ;;
+      --out|--out=*|--run-id|--run-id=*)
+        echo "Configurá la carpeta de salida con OUT." >&2
+        exit 1 ;;
+    esac
+  done
+fi
 MANIFEST=${MANIFEST:-manifests/does-v1/tiles.csv}
 PY=${PYTHON:-python}
 
@@ -40,7 +50,7 @@ fi
 explain() {
   for method in gradcam layercam; do
     echo "== mapas $method de las confusiones en $1"
-    $PY -m scrap_quality.explain "$1" --method "$method" --confusions --data "$DATA" --manifest "$MANIFEST" --device "$DEVICE"
+    "$PY" -m scrap_quality.explain "$1" --method "$method" --confusions --data "$DATA" --manifest "$MANIFEST" --device "$DEVICE"
   done
 }
 
@@ -50,15 +60,34 @@ COMMON=(--data "$DATA" --manifest "$MANIFEST" --out "$OUT"
         --weight-decay 0 --loss ce --select-by accuracy
         --augment flip_rot90_crop --augment-classes E40,E5H)
 
+run_complete() {
+  local file
+  for file in config.json history.csv metrics.json predictions.csv best.pt; do
+    [ -s "$1/$file" ] || return 1
+  done
+}
+
 train() {
-  local run_id=$1; shift
-  if [ -f "$OUT/$run_id/metrics.json" ]; then
-    echo "== $run_id ya terminó, la salteo"
-    return
+  local run_id=$1
+  shift
+  local run_dir="$OUT/$run_id"
+  local stamp="$run_dir/.pedidos-profe-args"
+  local args=("${COMMON[@]}" "$@" ${extra_args[@]+"${extra_args[@]}"})
+  local signature
+  signature=$(printf '%q ' "${args[@]}")
+  if run_complete "$run_dir"; then
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$signature" ]; then
+      echo "== $run_id ya terminó, la salteo"
+      return
+    fi
+    echo "Ya existe una corrida completa en $run_dir con otra configuración o sin registro. Elegí otro OUT." >&2
+    exit 1
   fi
   echo "== entrenando $run_id ($(date '+%H:%M'))"
-  # shellcheck disable=SC2086  # EXTRA se parte en argumentos a propósito
-  $PY -m scrap_quality.train --run-id "$run_id" "${COMMON[@]}" "$@" $EXTRA
+  "$PY" -m scrap_quality.train --run-id "$run_id" "${args[@]}"
+  run_complete "$run_dir" || { echo "Faltan archivos de $run_id" >&2; exit 1; }
+  printf '%s\n' "$signature" > "$stamp.tmp"
+  mv "$stamp.tmp" "$stamp"
 }
 
 [ -n "$BASE_RUN" ] && explain "$BASE_RUN"
@@ -69,7 +98,7 @@ train does-i-augrare-sqrt-s0 --class-weights none --sampler sqrt
 explain "$OUT/does-i-augrare-s0"
 explain "$OUT/does-i-augrare-sqrt-s0"
 
-# best.pt pesa ~1,5 MB: va también, así los mapas se pueden volver a hacer en otra compu
+# Incluir los pesos para que los mapas puedan regenerarse.
 PACK=$(mktemp -d)
 mkdir -p "$PACK/resultados-pedidos-profe"
 for run in ${BASE_RUN:+"$BASE_RUN"} "$OUT/does-i-augrare-s0" "$OUT/does-i-augrare-sqrt-s0"; do
