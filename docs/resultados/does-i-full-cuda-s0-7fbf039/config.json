@@ -1,0 +1,69 @@
+{
+  "run_id": "does-i-full-cuda-s0-7fbf039",
+  "manifest": "manifests/does-v1/tiles.csv",
+  "data": "/scratch/jsanches/downloads/does-v1/DOES.zip",
+  "out": "/scratch/jsanches/work/scrap-quality-does-i/full-7fbf039-s0/artifacts",
+  "model": "preact_resnet18",
+  "pretrained": false,
+  "labels": [
+    "BG",
+    "E1",
+    "E2",
+    "E3",
+    "E5H",
+    "E6",
+    "E8",
+    "E40",
+    "EHRB"
+  ],
+  "epochs": 50,
+  "batch_size": 32,
+  "optimizer": "adam",
+  "lr": 0.001,
+  "weight_decay": 0.0,
+  "loss": "ce",
+  "focal_gamma": 2.0,
+  "class_weights": [
+    0.6398362517356873,
+    0.07796643674373627,
+    0.14295928180217743,
+    0.06658419221639633,
+    1.6688777208328247,
+    0.15232709050178528,
+    0.036667853593826294,
+    5.916211128234863,
+    0.29856985807418823
+  ],
+  "augment": "none",
+  "img_size": 256,
+  "select_by": "accuracy",
+  "max_per_class": null,
+  "skip_test": false,
+  "workers": 4,
+  "seed": 0,
+  "device": "cuda",
+  "normalization": {
+    "mean": [
+      0.4799254238605499,
+      0.4568883776664734,
+      0.4449354112148285
+    ],
+    "std": [
+      0.2729203999042511,
+      0.269905149936676,
+      0.27334272861480713
+    ]
+  },
+  "n_samples": {
+    "train": 92821,
+    "val": 12702,
+    "test": 8131
+  },
+  "git_commit": "7fbf03994c5ad2d2c1dd5bc2930a75bb805dde3b",
+  "torch": "2.15.0+cu132",
+  "python": "3.12.3",
+  "hostname": "labo-s004-13",
+  "dtype": "float32",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "cuda": "13.2"
+}
