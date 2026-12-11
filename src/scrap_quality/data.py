@@ -34,13 +34,19 @@ def read_manifest(path: str, split: str, labels: list[str], max_per_class: int |
 
 
 class DOESDataset(Dataset):
-    """Devuelve (imagen, índice de clase, índice de fila) para recuperar el sample_id después."""
+    """Devuelve (imagen, índice de clase, índice de fila) para recuperar el sample_id después.
 
-    def __init__(self, rows: list[dict], data_path: str, labels: list[str], transform):
+    augment se aplica después de transform, solo a los recortes cuya clase está en
+    augment_labels (None = a todas). Así se puede aumentar solo las clases raras."""
+
+    def __init__(self, rows: list[dict], data_path: str, labels: list[str], transform,
+                 augment=None, augment_labels=None):
         self.rows = rows
         self.data_path = Path(data_path)
         self.class_index = {label: i for i, label in enumerate(labels)}
         self.transform = transform
+        self.augment = augment
+        self.augment_labels = None if augment_labels is None else set(augment_labels)
         self._zip = None  # cada worker abre su propio handle
 
     def __len__(self) -> int:
@@ -56,8 +62,10 @@ class DOESDataset(Dataset):
 
     def __getitem__(self, i: int):
         row = self.rows[i]
-        image = self.load(row["relative_path"]).convert("RGB")
-        return self.transform(image), self.class_index[row["grade"]], i
+        image = self.transform(self.load(row["relative_path"]).convert("RGB"))
+        if self.augment is not None and (self.augment_labels is None or row["grade"] in self.augment_labels):
+            image = self.augment(image)
+        return image, self.class_index[row["grade"]], i
 
     def targets(self) -> list[int]:
         return [self.class_index[r["grade"]] for r in self.rows]
@@ -68,6 +76,21 @@ class RandomRot90:
 
     def __call__(self, image: torch.Tensor) -> torch.Tensor:
         return torch.rot90(image, random.randint(0, 3), dims=(1, 2))
+
+
+def sample_weights(targets: list[int], mode: str) -> list[float] | None:
+    """Peso de muestreo de cada recorte para un WeightedRandomSampler.
+
+    balanced: 1 / n_clase, cada clase sale con la misma frecuencia (las raras se repiten mucho).
+    sqrt:     1 / raíz(n_clase), punto medio entre el orden natural y el balance total.
+    shuffle:  None, se usa el orden aleatorio de siempre."""
+    if mode == "shuffle":
+        return None
+    counts = defaultdict(int)
+    for t in targets:
+        counts[t] += 1
+    power = {"balanced": 1.0, "sqrt": 0.5}[mode]
+    return [counts[t] ** -power for t in targets]
 
 
 def channel_stats(dataset: DOESDataset, n: int = 2000, seed: int = 0) -> tuple[list[float], list[float]]:

@@ -49,6 +49,40 @@ python -m scrap_quality.train --run-id focal-g2-s0 --model preact_resnet18 --cla
 
 Para que la comparación sea justa, la línea de base con cross-entropy tiene que usar el mismo `--select-by macro_f1_present`: si no, cambian dos cosas a la vez.
 
+Data augmentation para las clases muy desbalanceadas. En el entrenamiento hay 34.044 recortes de E8 y 211 de E40, que salen de solo 2 fotos. Hay dos herramientas, que se pueden usar juntas:
+
+- `--augment-classes E40,E5H`: aplica la aumentación solo a esas clases; las demás se ven sin cambios. Las transformaciones son geométricas (espejos, giros de 90° y, con `flip_rot90_crop`, un zoom del 60 % al 100 % del área). El color no se toca, porque el color y el óxido distinguen un grado de otro.
+- `--sampler sqrt`: sobremuestrea las clases raras. Cada recorte sale con probabilidad proporcional a 1/√n de su clase. Por época, E40 pasa de verse 211 veces a unas 1.720 (8 veces cada recorte, cada una con otra transformación) y E5H de 748 a unas 3.240. `--sampler balanced` iguala todas las clases, pero cada recorte de E40 se repetiría unas 49 veces por época: riesgo alto de memorizarlos. La época dura lo mismo que sin sobremuestreo.
+
+**Todo de una vez:** `scripts/pedidos_profe.sh` hace los mapas de las confusiones del experimento I, las dos corridas de abajo y los mapas de esas corridas, y empaqueta todo en `resultados-pedidos-profe.tar.gz`. Si se vuelve a lanzar, saltea las corridas que ya terminaron:
+
+```bash
+nohup bash scripts/pedidos_profe.sh data/does-v1/DOES.zip <carpeta de does-i-full-cuda-s0-7fbf039> > pedidos_profe.log 2>&1 &
+tail -f pedidos_profe.log
+```
+
+Las dos corridas que comparamos contra el experimento I (cada una tarda alrededor de una hora en la GPU del laboratorio):
+
+```bash
+# 1. igual que el experimento I, más aumentación solo en E40 y E5H (cambia una sola cosa)
+python -m scrap_quality.train --run-id does-i-augrare-s0 \
+  --data data/does-v1/DOES.zip --manifest manifests/does-v1/tiles.csv \
+  --model preact_resnet18 --labels with_bg --img-size 256 --batch-size 32 \
+  --epochs 50 --device cuda --workers 4 --seed 0 --optimizer adam --lr 0.001 \
+  --weight-decay 0 --loss ce --class-weights inverse --select-by accuracy \
+  --augment flip_rot90_crop --augment-classes E40,E5H
+
+# 2. sobremuestreo con aumentación en lugar de pesos en la loss
+python -m scrap_quality.train --run-id does-i-augrare-sqrt-s0 \
+  --data data/does-v1/DOES.zip --manifest manifests/does-v1/tiles.csv \
+  --model preact_resnet18 --labels with_bg --img-size 256 --batch-size 32 \
+  --epochs 50 --device cuda --workers 4 --seed 0 --optimizer adam --lr 0.001 \
+  --weight-decay 0 --loss ce --class-weights none --select-by accuracy \
+  --augment flip_rot90_crop --augment-classes E40,E5H --sampler sqrt
+```
+
+En la corrida 2 los pesos por clase van en `none`: sobremuestrear y además pesar la loss corrige el desbalance dos veces (el script avisa si se combinan). `config.json` guarda en `train_draws_per_epoch` cuántos recortes de cada clase se esperan por época. Lo que hay que mirar es el recall de E40 y E5H y la matriz de confusión, no solo la accuracy. Como E40 tiene solo 2 fotos de origen, la aumentación no agrega fotos nuevas: si E40 no mejora, también es un resultado para reportar.
+
 Transfer learning desde ImageNet. Con `--frozen-epochs` se elige cuántas épocas iniciales se entrena solo la capa de clasificación, con la red base congelada:
 
 ```bash
@@ -71,7 +105,9 @@ Opciones principales (`python -m scrap_quality.train --help` para todas):
 | `--class-weights` | `none`, `inverse` | Pesos por clase en la loss |
 | `--loss` | `ce`, `focal` | Loss (las nuevas se agregan en `build_loss`) |
 | `--focal-gamma` | 2 por defecto | Cuánto se reduce el peso de los ejemplos fáciles en la focal loss; 0 equivale a cross-entropy |
-| `--augment` | `none`, `flip_rot90` | Aumentación |
+| `--augment` | `none`, `flip_rot90`, `flip_rot90_crop` | Aumentación geométrica, sin cambios de color |
+| `--augment-classes` | p. ej. `E40,E5H` | Aumentar solo esas clases (por defecto, todas) |
+| `--sampler` | `shuffle`, `sqrt`, `balanced` | Sobremuestrear las clases raras en entrenamiento |
 | `--labels` | `with_bg`, `grades` | 9 salidas con fondo, como el artículo, u 8 grados sin recortes BG |
 | `--select-by` | `accuracy`, `macro_f1_present`, `loss` | Métrica de validación para elegir la mejor época |
 | `--img-size` | 256 por defecto | `vit_b_16` necesita 224 |
@@ -113,6 +149,19 @@ Usa `best.pt`, `config.json` y `predictions.csv` de la corrida, y necesita el ZI
 - `<método>/<sample>.png`: cada ejemplo por separado, con la imagen original y el mapa.
 
 La capa por defecto es la última convolucional (`layers.-1` en PreActResNet, `layer4.-1` en ResNet). A 256 px da mapas de 8×8 celdas. Para más detalle espacial se puede usar una capa anterior, por ejemplo `--layer layers.-3` o `--layer layer3.-1`. Para `vit_b_16` corresponde attention rollout, que no está implementado.
+
+### Qué mira cuando se confunde
+
+```bash
+python -m scrap_quality.explain experiments/does-i-full-cuda-s0-7fbf039 --method gradcam --confusions --top-pairs 6
+python -m scrap_quality.explain experiments/does-i-full-cuda-s0-7fbf039 --method layercam --confusions --top-pairs 6
+```
+
+Toma los 6 pares real → predicha con más errores del test. En el experimento I son E1→E3 (785), E2→E3 (277), E40→E5H (239), E5H→E8 (184), E40→E6 (108) y EHRB→E3 (104). Para elegir pares a mano: `--pairs E1:E3,E40:E5H`. Para cada par toma los `--per-pair` errores de mayor confianza (2 por defecto) y dibuja dos mapas sobre la misma imagen: el de la clase que dijo (qué la empujó al error) y el de la clase real (qué evidencia de la clase correcta encontró). Al principio de cada fila va el acierto más confiado de la clase predicha, como referencia de cómo mira esa clase cuando acierta. Deja:
+
+- `<método>_confusiones.png`: una fila por par. Es la figura para el informe.
+- `<método>_confusiones/<sample>.png`: cada error por separado: la imagen, el mapa de la clase dicha y el de la clase real.
+- `<método>_confusions.csv`: los ejemplos, con la probabilidad que le dio a la clase real (`prob_true`) y la correlación entre los dos mapas (`map_correlation`). Una correlación cercana a 1 indica que las dos clases se apoyan en las mismas zonas y difieren en cuánto las pesan; una correlación baja indica que buscan cosas en lugares distintos.
 
 Los mapas muestran qué zonas suben el puntaje de la clase predicha. Sirven para detectar atajos (fondo, contenedor, iluminación), pero no prueban causalidad.
 

@@ -13,3 +13,6 @@ experiments/*
 *.safetensors
 
 *.egg-info/
+
+# resultados que arma scripts/pedidos_profe.sh
+resultados-pedidos-profe.tar.gz
