@@ -9,7 +9,8 @@
 # 3. Mapas de las confusiones más frecuentes de cada corrida nueva.
 # 4. Empaqueta todo en resultados-pedidos-profe.tar.gz.
 #
-# Volver a lanzarlo con los mismos argumentos reutiliza las corridas completas.
+# Volver a lanzarlo con los mismos argumentos reutiliza las corridas completas
+# y sigue las cortadas desde su última época completa (--resume).
 # Reservá un OUT distinto para cada configuración de prueba.
 # Variables opcionales: OUT (carpeta de salida, por defecto experiments), DEVICE (cuda),
 # EXTRA (argumentos que se agregan a cada entrenamiento, p. ej. para una prueba rápida).
@@ -84,7 +85,7 @@ train() {
     exit 1
   fi
   echo "== entrenando $run_id ($(date '+%H:%M'))"
-  "$PY" -m scrap_quality.train --run-id "$run_id" "${args[@]}"
+  "$PY" -m scrap_quality.train --run-id "$run_id" "${args[@]}" --resume
   run_complete "$run_dir" || { echo "Faltan archivos de $run_id" >&2; exit 1; }
   printf '%s\n' "$signature" > "$stamp.tmp"
   mv "$stamp.tmp" "$stamp"
