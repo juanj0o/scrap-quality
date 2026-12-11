@@ -60,7 +60,7 @@ Data augmentation para las clases muy desbalanceadas. En el entrenamiento hay 34
 bash scripts/pedidos_profe.sh data/does-v1/DOES.zip experiments/does-i-full-cuda-s0-7fbf039
 ```
 
-Al repetir el comando, el script reutiliza las corridas completas registradas con los mismos argumentos. Si hay una corrida completa de otra configuración en esa carpeta, usá otro `OUT`. Para una prueba con `EXTRA`, elegí un `OUT` específico, como `OUT=experiments/prueba-pedidos`. Los mapas necesitan predicciones de test. Para validar solo el entrenamiento, usá `scrap_quality.train --skip-test` como en la prueba rápida. En el laboratorio, planificá el tiempo de GPU dentro de la sesión supervisada.
+Al repetir el comando, el script reutiliza las corridas completas registradas con los mismos argumentos. Las que quedaron cortadas siguen desde su última época completa. Si hay una corrida completa de otra configuración en esa carpeta, usá otro `OUT`. Para una prueba con `EXTRA`, elegí un `OUT` específico, como `OUT=experiments/prueba-pedidos`. Los mapas necesitan predicciones de test. Para validar solo el entrenamiento, usá `scrap_quality.train --skip-test` como en la prueba rápida. En el laboratorio, planificá el tiempo de GPU dentro de la sesión supervisada.
 
 Las dos corridas que comparamos contra el experimento I (cada una tarda alrededor de una hora en la GPU del laboratorio):
 
@@ -125,6 +125,13 @@ En `experiments/<run_id>/` (ignorada por Git):
 - `metrics.json`: mejor época, métricas de validación y test (accuracy, macro F1, accuracy balanceada, precisión/recall/F1 por clase, matriz de confusión) y latencia en ms por imagen.
 - `predictions.csv`: una fila por recorte de validación y test, con la clase real, la predicha, la confianza y la probabilidad de cada clase.
 - `best.pt`: pesos de la mejor época (para Grad-CAM, t-SNE, etc.).
+- `last.pt`, solo mientras entrena: pesos, optimizador y estado del azar de la última época completa. Al terminar bien se borra.
+
+### Si la corrida se corta
+
+Si se apaga la máquina, cierran el laboratorio o se cae la sesión, relanzá **el mismo comando** con `--resume`. Sigue desde la última época completa de `last.pt` y termina igual que una corrida sin cortes, con los mismos pesos y el mismo historial. Se puede cambiar `--data`, `--manifest`, `--out`, `--device` y `--workers`, así que se puede retomar en otra máquina. Si cambia cualquier otra opción, se niega a seguir. `config.json` anota en `resumed` desde qué época y en qué máquina se retomó.
+
+Sin `--resume`, el entrenador no pisa una corrida a medias: pide `--resume` u otro `--run-id`. `--resume` sin `last.pt` empieza de cero, así que se puede dejar siempre puesto. `scripts/pedidos_profe.sh` ya lo usa.
 
 Sobre las métricas: el test no tiene recortes BG, así que `macro_f1_present` y `balanced_accuracy` promedian solo sobre las clases con ejemplos. `accuracy` es la que se compara con la Tabla 6 del artículo.
 

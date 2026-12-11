@@ -15,6 +15,9 @@ Transfer learning desde ImageNet, controlado con --frozen-epochs (épocas con la
     fine-tuning en dos etapas:      --pretrained --frozen-epochs 5 --epochs 50
     (después de las épocas congeladas se descongela todo y el learning rate se multiplica por 0,1)
 
+Si la corrida se corta (se apagó la máquina, cerraron el labo), relanzar el mismo comando con --resume:
+sigue desde la última época completa. Mientras entrena guarda last.pt; al terminar bien lo borra.
+
 Deja en experiments/<run_id>/: config.json, history.csv, metrics.json, predictions.csv y best.pt.
 """
 
@@ -196,6 +199,46 @@ def write_predictions(path, datasets, outputs, labels):
                                  f"{p.max():.5f}", *[f"{v:.5f}" for v in p]])
 
 
+# Opciones que pueden cambiar al retomar: dónde están los archivos y en qué máquina corre.
+RESUME_FREE = {"resume", "data", "manifest", "out", "device", "workers"}
+
+
+def rng_state(sampler) -> dict:
+    """Estado de todos los generadores al azar, en tipos que torch.load(weights_only=True) acepta."""
+    name, keys, pos, has_gauss, cached = np.random.get_state()
+    state = {"python": random.getstate(), "numpy": (name, torch.from_numpy(keys.copy()), pos, has_gauss, cached),
+             "torch": torch.get_rng_state()}
+    if torch.cuda.is_available():
+        state["cuda"] = torch.cuda.get_rng_state_all()
+    if sampler is not None:
+        state["sampler"] = sampler.generator.get_state()
+    return state
+
+
+def set_rng_state(state: dict, sampler) -> None:
+    random.setstate(state["python"])
+    name, keys, pos, has_gauss, cached = state["numpy"]
+    np.random.set_state((name, keys.numpy(), pos, has_gauss, cached))
+    torch.set_rng_state(state["torch"])
+    if "cuda" in state and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda"])
+    if sampler is not None and "sampler" in state:
+        sampler.generator.set_state(state["sampler"])
+
+
+def save_atomic(obj, path: Path) -> None:
+    """Escribe a un archivo temporal y lo renombra: si se corta a mitad, queda el last.pt anterior entero."""
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp)
+    tmp.replace(path)
+
+
+def resume_mismatch(saved_args: dict, args: argparse.Namespace) -> list[str]:
+    """Opciones que cambiaron respecto de la corrida guardada (las de RESUME_FREE pueden cambiar)."""
+    return [f"{key}: antes {saved_args.get(key)!r}, ahora {value!r}" for key, value in vars(args).items()
+            if key not in RESUME_FREE and saved_args.get(key) != value]
+
+
 def git_commit() -> str | None:
     try:
         return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -243,6 +286,8 @@ def main(argv=None):
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--resume", action="store_true",
+                        help="seguir una corrida cortada desde su last.pt (si no hay, empieza de cero)")
     args = parser.parse_args(argv)
     if args.test_tiles_manifest and (args.unit != "raw" or args.skip_test):
         parser.error("--test-tiles-manifest requiere --unit raw y evaluación de test")
@@ -269,6 +314,19 @@ def main(argv=None):
     device = pick_device(args.device)
     run_dir = Path(args.out) / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    last_path = run_dir / "last.pt"
+    checkpoint = None
+    if args.resume and last_path.exists():
+        saved_config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
+        changed = resume_mismatch(saved_config.get("args", {}), args)
+        if changed:
+            parser.error("--resume con otra configuración que la corrida guardada: " + "; ".join(changed))
+        checkpoint = torch.load(last_path, map_location="cpu", weights_only=True)
+        print(f"retomando {args.run_id} después de la época {checkpoint['epoch']}", flush=True)
+    elif args.resume and (run_dir / "metrics.json").exists():
+        parser.error(f"{run_dir} ya terminó (tiene metrics.json): no hay nada que retomar")
+    elif last_path.exists():
+        parser.error(f"{run_dir} tiene una corrida a medias: agregá --resume para seguirla o usá otro --run-id")
 
     # 1. Datos
     eval_splits = ("val",) if args.skip_test else ("val", "test")
@@ -309,7 +367,7 @@ def main(argv=None):
     n_params = sum(p.numel() for p in model.parameters())
     n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
 
-    config = {**vars(args), "labels": labels, "device": str(device), "normalization": {"mean": mean, "std": std},
+    config = {**vars(args), "args": vars(args), "labels": labels, "device": str(device), "normalization": {"mean": mean, "std": std},
               "class_weights": weights.tolist() if weights is not None else None,
               "parameters": {"total": n_params, "trainable_at_start": n_trainable},
               "n_samples": {split: len(ds) for split, ds in datasets.items()},
@@ -319,16 +377,38 @@ def main(argv=None):
               "hostname": platform.node(), "dtype": str(next(model.parameters()).dtype).removeprefix("torch."),
               "gpu": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
               "cuda": torch.version.cuda if device.type == "cuda" else None}
+    if checkpoint is not None:
+        # se conserva la configuración original y se anota dónde y desde qué época se retomó
+        config = saved_config
+        config.setdefault("resumed", []).append({
+            "after_epoch": checkpoint["epoch"], "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "hostname": platform.node(), "device": str(device), "git_commit": git_commit()})
     (run_dir / "config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # 3. Entrenamiento, eligiendo la mejor época con validación
-    best_value, best_epoch = None, None
+    best_value, best_epoch, start_epoch, kept_history = None, None, 1, []
+    if checkpoint is not None:
+        done = checkpoint["epoch"]
+        model.load_state_dict(checkpoint["model"])
+        if args.frozen_epochs and done > args.frozen_epochs:
+            # ya estaba en la segunda etapa: red descongelada y learning rate de fine-tuning
+            set_backbone_trainable(model, True)
+            optimizer = make_optimizer(model, args.optimizer, args.lr * args.finetune_lr_factor, args.weight_decay)
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        set_rng_state(checkpoint["rng"], sampler)
+        best_value, best_epoch, start_epoch = checkpoint["best_value"], checkpoint["best_epoch"], done + 1
+        with open(run_dir / "history.csv", newline="", encoding="utf-8") as handle:
+            # una época que se escribió en el historial pero no llegó al last.pt se vuelve a entrenar
+            kept_history = [row for row in csv.reader(handle)][1:]
+            kept_history = [row for row in kept_history if int(row[0]) <= done]
     with open(run_dir / "history.csv", "w", newline="", encoding="utf-8") as handle:
         history = csv.writer(handle, lineterminator="\n")
         history.writerow(["epoch", "train_loss", "train_accuracy", "val_loss", "val_accuracy",
                           "val_macro_f1_present", "val_balanced_accuracy", "seconds", "stage",
                           "train_seconds", "val_seconds"])
-        for epoch in range(1, args.epochs + 1):
+        history.writerows(kept_history)
+        handle.flush()
+        for epoch in range(start_epoch, args.epochs + 1):
             frozen = epoch <= args.frozen_epochs
             if args.frozen_epochs and epoch == args.frozen_epochs + 1:
                 # segunda etapa: se descongela todo y se sigue con un learning rate menor
@@ -352,6 +432,8 @@ def main(argv=None):
             if best_value is None or value > best_value:
                 best_value, best_epoch = value, epoch
                 torch.save(model.state_dict(), run_dir / "best.pt")
+            save_atomic({"epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                         "best_value": best_value, "best_epoch": best_epoch, "rng": rng_state(sampler)}, last_path)
             print(f"época {epoch}: train loss {train_loss:.4f} acc {train_m['accuracy']:.4f} | "
                   f"val loss {val_loss:.4f} acc {val_m['accuracy']:.4f} "
                   f"macro F1 {val_m['macro_f1_present']:.4f} | "
@@ -370,6 +452,7 @@ def main(argv=None):
     metrics["latency"] = measure_latency(model, device, args.img_size, args.batch_size)
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     write_predictions(run_dir / "predictions.csv", datasets, outputs, labels)
+    last_path.unlink(missing_ok=True)  # la corrida terminó: ya no hay nada que retomar
     final_splits = eval_splits if args.skip_test else eval_splits[1:]
     for split in final_splits:
         final_label = {"val": "Validación", "test": "Test", "test_tiles": "Test de recortes"}[split]
