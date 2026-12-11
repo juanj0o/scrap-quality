@@ -207,6 +207,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--manifest", default="manifests/does-v1/tiles.csv")
+    parser.add_argument("--unit", default="tile", choices=["tile", "raw"])
+    parser.add_argument("--test-tiles-manifest", help="test adicional por recorte del checkpoint entrenado en raw")
     parser.add_argument("--data", default="data/does-v1/DOES.zip", help="DOES.zip o la carpeta que contiene DOES/")
     parser.add_argument("--out", default="experiments")
     parser.add_argument("--model", default="preact_resnet18", choices=sorted(MODELS))
@@ -242,6 +244,8 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="auto")
     args = parser.parse_args(argv)
+    if args.test_tiles_manifest and (args.unit != "raw" or args.skip_test):
+        parser.error("--test-tiles-manifest requiere --unit raw y evaluación de test")
     if args.pretrained and args.model in NO_PRETRAINED:
         parser.error(f"{args.model} no tiene pesos de ImageNet: se entrena desde cero, sin --pretrained")
     if args.frozen_epochs and not args.pretrained:
@@ -270,6 +274,9 @@ def main(argv=None):
     eval_splits = ("val",) if args.skip_test else ("val", "test")
     rows = {split: read_manifest(args.manifest, split, labels, args.max_per_class, args.seed)
             for split in ("train", *eval_splits)}
+    if args.test_tiles_manifest:
+        eval_splits += ("test_tiles",)
+        rows["test_tiles"] = read_manifest(args.test_tiles_manifest, "test", labels, args.max_per_class, args.seed)
     plain = transforms.Compose([transforms.Resize(args.img_size), transforms.ToTensor()])
     stats_source = DOESDataset(rows["train"], args.data, labels, plain)
     mean, std = IMAGENET_STATS if args.pretrained else channel_stats(stats_source, seed=args.seed)
@@ -352,20 +359,24 @@ def main(argv=None):
 
     # 4. Evaluación final del mejor modelo
     model.load_state_dict(torch.load(run_dir / "best.pt", map_location=device, weights_only=True))
-    outputs, metrics = {}, {"run_id": args.run_id, "unit": "tile", "labels": labels, "best_epoch": best_epoch,
+    outputs, metrics = {}, {"run_id": args.run_id, "unit": args.unit, "labels": labels, "best_epoch": best_epoch,
                             "select_by": args.select_by}
     for split in eval_splits:
         loss, idx, targets, probs = run_epoch(model, loaders[split], loss_fn, device)
         outputs[split] = (idx, targets, probs)
         metrics[split] = {"n": len(idx), "loss": loss, **summarize(targets, probs, labels)}
+        if args.unit == "raw":
+            metrics[split]["unit"] = "tile" if split == "test_tiles" else "raw"
     metrics["latency"] = measure_latency(model, device, args.img_size, args.batch_size)
     (run_dir / "metrics.json").write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding="utf-8")
     write_predictions(run_dir / "predictions.csv", datasets, outputs, labels)
-    final_split = "Validación" if args.skip_test else "Test"
-    final_metrics = metrics[eval_splits[-1]]
-    print(f"Mejor época {best_epoch}. {final_split}: accuracy {final_metrics['accuracy']:.4f}, "
-          f"macro F1 {final_metrics['macro_f1_present']:.4f}, "
-          f"accuracy balanceada {final_metrics['balanced_accuracy']:.4f}. Resultados en {run_dir}")
+    final_splits = eval_splits if args.skip_test else eval_splits[1:]
+    for split in final_splits:
+        final_label = {"val": "Validación", "test": "Test", "test_tiles": "Test de recortes"}[split]
+        final_metrics = metrics[split]
+        print(f"Mejor época {best_epoch}. {final_label}: accuracy {final_metrics['accuracy']:.4f}, "
+              f"macro F1 {final_metrics['macro_f1_present']:.4f}, "
+              f"accuracy balanceada {final_metrics['balanced_accuracy']:.4f}. Resultados en {run_dir}")
 
 
 if __name__ == "__main__":
