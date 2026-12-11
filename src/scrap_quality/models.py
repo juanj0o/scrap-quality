@@ -53,6 +53,34 @@ class PreActResNet18(nn.Module):
         return self.fc(out)
 
 
+class TextureCNN(nn.Module):
+    """CNN del TP para clasificar recortes RGB de chatarra desde cero."""
+
+    def __init__(self, num_classes: int):
+        super().__init__()
+        blocks = []
+        in_channels = 3
+        for out_channels in (32, 64, 128, 256):
+            blocks.append(nn.Sequential(
+                nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
+                nn.BatchNorm2d(out_channels),
+                nn.ReLU(),
+                nn.MaxPool2d(2),
+            ))
+            in_channels = out_channels
+
+        self.features = nn.Sequential(*blocks)
+        self.pool = nn.AdaptiveAvgPool2d(1)
+        self.dropout = nn.Dropout(p=0.3)
+        self.fc = nn.Linear(256, num_classes)
+        self.head_path = "fc"
+
+    def forward(self, x):
+        x = self.features(x)
+        x = self.pool(x).flatten(1)
+        return self.fc(self.dropout(x))
+
+
 def torchvision_model(name: str, head_path: str):
     """Modelo de torchvision con la última capa reemplazada por una de num_classes salidas."""
 
@@ -75,6 +103,7 @@ def torchvision_model(name: str, head_path: str):
 
 
 MODELS = {
+    "texture_cnn": lambda n, pretrained: TextureCNN(n),
     "preact_resnet18": lambda n, pretrained: PreActResNet18(n, "imagenet"),
     "preact_resnet18_cifar": lambda n, pretrained: PreActResNet18(n, "cifar"),
     "resnet18": torchvision_model("resnet18", "fc"),
@@ -86,7 +115,7 @@ MODELS = {
 
 
 # modelos que solo se entrenan desde cero: no tienen pesos de ImageNet
-NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar"}
+NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar", "texture_cnn"}
 
 
 def build_model(name: str, num_classes: int, pretrained: bool = False) -> nn.Module:
