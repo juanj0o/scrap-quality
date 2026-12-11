@@ -95,9 +95,11 @@ def main():
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900
-    if deadline - time.time() < 3600:
+    if not args.preflight and deadline - time.time() < 3600:
         parser.error("Se requiere al menos una hora de GPU antes del margen final de 15 minutos.")
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
+    if not args.preflight and subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=ROOT, text=True
+    ).strip():
         parser.error("El repositorio debe estar limpio para transferir el commit exacto.")
     campaign = datetime.now().strftime("does-lab-%Y%m%d-%H%M%S")
     hosts = {}
@@ -133,35 +135,43 @@ def main():
         worker = shlex.join(["bash", "scripts/does_slot_queue.sh", str(slot), str(out), str(dataset),
                              str(python), str(deadline)])
         (destination / f"slot-{slot}.txt").write_text(f"{hosts[slot][0]}\n{out}\n")
-        remote(slot, f"mkdir -p {q(str(out))} && date +%s > {q(str(out / 'heartbeat'))} && "
-                     + shlex.join(["tmux", "new-session", "-d", "-s", campaign,
-                                   "-c", str(root / "repo"), worker]))
-        active[slot] = out
+        try:
+            remote(slot, f"mkdir -p {q(str(out))} && date +%s > {q(str(out / 'heartbeat'))} && "
+                         + shlex.join(["tmux", "new-session", "-d", "-s", campaign,
+                                       "-c", str(root / "repo"), worker]))
+            active[slot] = out
+        except subprocess.SubprocessError as error:
+            completed[slot] = "falló el arranque"
+            print(f"Slot {slot}: {error}", flush=True)
     errors = {}
     last_progress = {}
-    while active:
+    while active and time.time() < deadline + 600:
+        transferred = False
         for slot, out in list(active.items()):
             path = shlex.quote(str(out))
             try:
                 status = remote(slot, f"cd {path} && date +%s > heartbeat.tmp && mv heartbeat.tmp heartbeat && "
-                                "if test -f queue.exit; then echo EXIT:$(cat queue.exit); fi; "
+                                "if test -f queue.exit; then echo EXIT:$(cat queue.exit); "
+                                f"elif ! tmux has-session -t {shlex.quote(campaign)} 2>/dev/null && "
+                                "! test -f queue.exit; then echo EXIT:tmux-ausente; fi; "
                                 "find . -maxdepth 1 -name '*.tar.gz' -printf 'ARCHIVE:%f\\n'; "
                                 "tail -n 1 queue.log | sed 's/^/LOG:/'; "
                                 "for log in */train.log; do "
                                 "if test -s \"$log\"; then tail -n 1 \"$log\" | sed \"s|^|LOG:${log%/*}: |\"; fi; done",
-                                capture_output=True, text=True).stdout.splitlines()
+                                capture_output=True, text=True, timeout=20).stdout.splitlines()
                 progress = [entry.removeprefix("LOG:") for entry in status if entry.startswith("LOG:")]
                 if progress != last_progress.get(slot):
                     print(f"Slot {slot}: " + " | ".join(progress), flush=True)
                     last_progress[slot] = progress
-                for entry in status:
-                    if entry.startswith("ARCHIVE:"):
-                        archive = entry.removeprefix("ARCHIVE:")
-                        if not (destination / archive.removesuffix(".tar.gz")).exists():
-                            fetch(slot, out, archive, destination)
-                if any(entry.startswith("EXIT:") for entry in status):
+                archives = [entry.removeprefix("ARCHIVE:") for entry in status if entry.startswith("ARCHIVE:")]
+                pending = [archive for archive in archives
+                           if not (destination / archive.removesuffix(".tar.gz")).exists()]
+                if pending and not transferred:
+                    transferred = True
+                    fetch(slot, out, pending.pop(0), destination)
+                if not pending and any(entry.startswith("EXIT:") for entry in status):
                     with (destination / f"slot-{slot}.log").open("wb") as handle:
-                        remote(slot, f"cat -- {path}/queue.log", stdout=handle)
+                        remote(slot, f"cat -- {path}/queue.log", stdout=handle, timeout=20)
                     completed[slot] = next(entry.split(":", 1)[1] for entry in status if entry.startswith("EXIT:"))
                     del active[slot]
                 errors.pop(slot, None)
@@ -173,6 +183,8 @@ def main():
                     del active[slot]
         if active:
             time.sleep(15)
+    for slot in active:
+        completed[slot] = "plazo de transferencia vencido"
     print(f"Resultados en {destination}. Estados: {completed}.", flush=True)
     return int(any(status != "0" for status in completed.values()))
 

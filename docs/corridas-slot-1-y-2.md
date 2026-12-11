@@ -9,7 +9,7 @@ II y III entrenan una sola PreActResNet18, con ocho clases porque el conjunto `r
 
 ## Iniciar desde el Mac
 
-Conectá la VPN, asegurate de que hay lugar para las conexiones de coordinación y situate en la raíz de `scrap-quality`. Pasá en `--until` el fin real de la sesión supervisada, en hora argentina. El ejemplo usa una sesión que termina a las 21:30.
+Conectá la VPN, asegurate de que hay lugar para las conexiones de coordinación y situate en la raíz de `scrap-quality`. El coordinador requiere Python 3.12 o superior. Pasá en `--until` el fin real de la sesión supervisada, en hora argentina. El ejemplo usa una sesión que termina a las 21:30.
 
 ```bash
 python3 scripts/does_lab_queues.py --data "$HOME/Downloads/DOES.zip" --until '2026-12-11 21:30' --preflight
