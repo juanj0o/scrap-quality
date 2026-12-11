@@ -31,43 +31,35 @@ def hash_file(path, algorithm):
         return hashlib.file_digest(handle, algorithm).hexdigest()
 
 
-def prepare(slot, scratch, bundle, local_zip, campaign):
+def prepare(slot, scratch, bundle, campaign, weights):
     root = Path(scratch) / "work" / "scrap-quality-queues" / campaign
     dataset = Path(scratch) / "downloads" / "does-v1" / "DOES.zip"
-    known_python = Path(scratch) / "work" / "scrap-quality-does-i" / "venv" / "bin" / "python"
-    local_python = root / "venv" / "bin" / "python"
+    python = Path(scratch) / "work" / "scrap-quality-does-i" / "venv" / "bin" / "python"
     q = shlex.quote
-    print(f"Slot {slot}: preparando scratch y el entorno.", flush=True)
-    remote(slot, f"mkdir -p -- {q(str(root.parent))} && mkdir -- {q(str(root))}")
-    state = remote(slot, f"test -s {q(str(dataset))} && echo present || echo missing",
-                   capture_output=True, text=True).stdout.strip()
-    if state == "missing":
-        print(f"Slot {slot}: transfiriendo el ZIP oficial desde el Mac.", flush=True)
-        remote(slot, f"mkdir -p {q(str(dataset.parent))}")
-        transport = shlex.join(ssh_args(slot)[:-1])
-        subprocess.run(["rsync", "--partial", "--progress", "--timeout=120", "-e", transport, str(local_zip),
-                        f"labo:{dataset}.incoming"], check=True, timeout=3600)
-        incoming = q(str(dataset) + ".incoming")
-        remote(slot, f"test \"$(md5sum {incoming} | cut -d ' ' -f 1)\" = {DATA_MD5} && "
-                     f"mv -n {incoming} {q(str(dataset))}", timeout=180)
-    remote(slot, f"test \"$(md5sum {q(str(dataset))} | cut -d ' ' -f 1)\" = {DATA_MD5}", timeout=180)
+    print(f"Slot {slot}: transfiriendo el código de la campaña.", flush=True)
     with bundle.open("rb") as handle:
-        remote(slot, f"cat > {q(str(root / 'code.bundle'))}", stdin=handle, timeout=120)
-    remote(slot, f"git clone -q {q(str(root / 'code.bundle'))} {q(str(root / 'repo'))}", timeout=90)
-    probe = "import torch, torchvision; assert torch.cuda.is_available()"
-    try:
-        remote(slot, shlex.join([str(known_python), "-c", probe]))
-        python = known_python
-    except subprocess.CalledProcessError as error:
-        if error.returncode == 255:
-            raise
-        python = local_python
-        remote(slot, f'export PATH="$HOME/.local/bin:$PATH" UV_CACHE_DIR={q(str(root / "uv-cache"))}; '
-                     f"uv venv --python 3.12 {q(str(root / 'venv'))} && "
-                     f"uv pip install --python {q(str(python))} --index-url https://download.pytorch.org/whl/cu132 "
-                     "'torch==2.15.0+cu132' 'torchvision==0.29.2+cu132' && "
-                     f"uv pip install --python {q(str(python))} numpy pillow matplotlib && "
-                     f"{shlex.join([str(python), '-c', probe])}", timeout=1200)
+        remote(slot, f"mkdir -p -- {q(str(root.parent))} && mkdir -- {q(str(root))} && "
+                     f"cat > {q(str(root / 'code.bundle'))} && "
+                     f"git -c advice.detachedHead=false clone -q {q(str(root / 'code.bundle'))} "
+                     f"{q(str(root / 'repo'))}", stdin=handle, timeout=150)
+    if weights is not None:
+        cache = Path(scratch) / "work" / "cache" / "torch" / "hub" / "checkpoints"
+        filenames = {1: ["resnet50-11ad3fa6.pth"],
+                     2: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"]}[slot]
+        print(f"Slot {slot}: validando y copiando pesos de ImageNet.", flush=True)
+        with tempfile.TemporaryDirectory() as temporary:
+            package = Path(temporary) / "weights.tar"
+            with tarfile.open(package, "w") as tar:
+                for name in filenames:
+                    file = weights / name
+                    if not hash_file(file, "sha256").startswith(name.split("-")[-1].removesuffix(".pth")):
+                        raise ValueError(f"Checksum incorrecto en {file}")
+                    tar.add(file, arcname=name)
+            staging = root / "weights"
+            moves = " && ".join(f"mv -- {q(str(staging / name))} {q(str(cache / name))}" for name in filenames)
+            with package.open("rb") as handle:
+                remote(slot, f"mkdir -p {q(str(cache))} {q(str(staging))} && "
+                             f"tar -xf - -C {q(str(staging))} && {moves}", stdin=handle, timeout=600)
     return root, dataset, python
 
 
@@ -94,6 +86,8 @@ def main():
     parser.add_argument("--data", type=Path, required=True, help="DOES.zip en el Mac")
     parser.add_argument("--until", required=True, help="Fin de la sesión supervisada, YYYY-MM-DD HH:MM (Argentina)")
     parser.add_argument("--preflight", action="store_true", help="solo consultar los dos slots")
+    parser.add_argument("--slots", nargs="+", type=int, choices=[1, 2], default=[1, 2])
+    parser.add_argument("--weights", type=Path, help="caché local con los pesos de ImageNet")
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900
@@ -105,7 +99,7 @@ def main():
         parser.error("El repositorio debe estar limpio para transferir el commit exacto.")
     campaign = datetime.now().strftime("does-lab-%Y%m%d-%H%M%S")
     hosts = {}
-    for slot in (1, 2):
+    for slot in dict.fromkeys(args.slots):
         result = remote(slot, 'hostname; realpath "$HOME/scratch"; '
                         'nvidia-smi --query-gpu=name,memory.free,utilization.gpu --format=csv,noheader; '
                         'nvidia-smi --query-compute-apps=pid,used_gpu_memory --format=csv,noheader; '
@@ -127,11 +121,14 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         bundle = Path(work) / "code.bundle"
         subprocess.run(["git", "bundle", "create", str(bundle), "HEAD"], cwd=ROOT, check=True)
-        slots = {slot: prepare(slot, scratch, bundle, args.data, campaign)
+        slots = {slot: prepare(slot, scratch, bundle, campaign, args.weights)
                  for slot, (_, scratch) in hosts.items()}
     active = {}
     completed = {}
-    for slot, (root, dataset, python) in slots.items():
+    for slot in (2, 1):
+        if slot not in slots:
+            continue
+        root, dataset, python = slots[slot]
         out = root / "runs"
         q = shlex.quote
         worker = shlex.join(["bash", "scripts/does_slot_queue.sh", str(slot), str(out), str(dataset),

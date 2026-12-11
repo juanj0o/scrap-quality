@@ -22,19 +22,10 @@ log() { printf '%s %s\n' "$(date '+%F %T %z')" "$*"; }
 common=(--data "$data" --out "$out" --device cuda --batch-size 32 --img-size 256
         --epochs 50 --workers 4 --seed 0 --optimizer adam --lr 0.001
         --weight-decay 0 --select-by accuracy)
-run() {
-  local id=$1 minimum_minutes=$2 pid status=0 now heartbeat
-  shift 2
-  now=$(date +%s)
-  if (( deadline - now < minimum_minutes * 60 )); then
-    log "Se pospone $id por falta de tiempo en la sesión."
-    deferred=1
-    return
-  fi
-  mkdir "$out/$id"
-  log "Inicio $id"
-  setsid \
-    "$python" -m scrap_quality.train "${common[@]}" --run-id "$id" "$@" >"$out/$id/train.log" 2>&1 &
+supervise() {
+  local id=$1 pid status=0 now heartbeat
+  shift
+  setsid "$@" &
   pid=$!
   trap 'kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 1' HUP INT TERM
   while kill -0 "$pid" 2>/dev/null; do
@@ -55,6 +46,20 @@ run() {
     log "$id salió con código $status"
     return "$status"
   fi
+}
+
+run() {
+  local id=$1 minimum_minutes=$2 now
+  shift 2
+  now=$(date +%s)
+  if (( deadline - now < minimum_minutes * 60 )); then
+    log "Se pospone $id por falta de tiempo en la sesión."
+    deferred=1
+    return
+  fi
+  mkdir "$out/$id"
+  log "Inicio $id"
+  supervise "$id" "$python" -m scrap_quality.train "${common[@]}" --run-id "$id" "$@" >"$out/$id/train.log" 2>&1
   local file
   for file in config.json history.csv metrics.json predictions.csv best.pt; do
     test -s "$out/$id/$file"
@@ -64,6 +69,12 @@ run() {
   mv "$out/$id.tar.gz.part" "$out/$id.tar.gz"
   log "Listo $id"
 }
+
+campaign=$(dirname "$out")
+log "Preparación del slot $slot"
+supervise "preparación" bash scripts/does_slot_setup.sh "$data" "$python" "$campaign"
+python=$(cat "$campaign/python-path")
+log "Slot $slot listo para entrenar"
 
 case "$slot" in
   1)
