@@ -40,7 +40,7 @@ run() {
   while kill -0 "$pid" 2>/dev/null; do
     now=$(date +%s)
     heartbeat=$(cat "$out/heartbeat")
-    if [[ ! "$heartbeat" =~ ^[0-9]+$ ]] || (( now >= deadline || now - heartbeat > 240 )); then
+    if [[ ! "$heartbeat" =~ ^[0-9]+$ ]] || (( now >= deadline || now - heartbeat > 360 )); then
       log "Se alcanzó el límite de la sesión o se perdió contacto con el coordinador en $id."
       kill -TERM -- "-$pid" 2>/dev/null || true
       sleep 10

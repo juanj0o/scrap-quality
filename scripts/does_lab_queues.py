@@ -37,13 +37,15 @@ def prepare(slot, scratch, bundle, local_zip, campaign):
     known_python = Path(scratch) / "work" / "scrap-quality-does-i" / "venv" / "bin" / "python"
     local_python = root / "venv" / "bin" / "python"
     q = shlex.quote
-    remote(slot, f"mkdir -p -- {q(str(root.parent))} && mkdir -- {q(str(root))}", timeout=10)
+    print(f"Slot {slot}: preparando scratch y el entorno.", flush=True)
+    remote(slot, f"mkdir -p -- {q(str(root.parent))} && mkdir -- {q(str(root))}")
     state = remote(slot, f"test -s {q(str(dataset))} && echo present || echo missing",
                    capture_output=True, text=True).stdout.strip()
     if state == "missing":
+        print(f"Slot {slot}: transfiriendo el ZIP oficial desde el Mac.", flush=True)
         remote(slot, f"mkdir -p {q(str(dataset.parent))}")
         transport = shlex.join(ssh_args(slot)[:-1])
-        subprocess.run(["rsync", "--partial", "--timeout=120", "-e", transport, str(local_zip),
+        subprocess.run(["rsync", "--partial", "--progress", "--timeout=120", "-e", transport, str(local_zip),
                         f"labo:{dataset}.incoming"], check=True, timeout=3600)
         incoming = q(str(dataset) + ".incoming")
         remote(slot, f"test \"$(md5sum {incoming} | cut -d ' ' -f 1)\" = {DATA_MD5} && "
@@ -158,7 +160,7 @@ def main():
                                 "tail -n 1 queue.log | sed 's/^/LOG:/'; "
                                 "for log in */train.log; do "
                                 "if test -s \"$log\"; then tail -n 1 \"$log\" | sed \"s|^|LOG:${log%/*}: |\"; fi; done",
-                                capture_output=True, text=True, timeout=20).stdout.splitlines()
+                                capture_output=True, text=True, timeout=55).stdout.splitlines()
                 progress = [entry.removeprefix("LOG:") for entry in status if entry.startswith("LOG:")]
                 if progress != last_progress.get(slot):
                     print(f"Slot {slot}: " + " | ".join(progress), flush=True)
@@ -171,7 +173,7 @@ def main():
                     fetch(slot, out, pending.pop(0), destination)
                 if not pending and any(entry.startswith("EXIT:") for entry in status):
                     with (destination / f"slot-{slot}.log").open("wb") as handle:
-                        remote(slot, f"cat -- {path}/queue.log", stdout=handle, timeout=20)
+                        remote(slot, f"cat -- {path}/queue.log", stdout=handle, timeout=55)
                     completed[slot] = next(entry.split(":", 1)[1] for entry in status if entry.startswith("EXIT:"))
                     del active[slot]
                 errors.pop(slot, None)
