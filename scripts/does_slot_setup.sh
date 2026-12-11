@@ -9,12 +9,8 @@ export PATH="$HOME/.local/bin:$PATH"
 export UV_CACHE_DIR="$HOME/scratch/work/cache/uv-does"
 
 if [ ! -f "$data" ]; then
-  mkdir -p -- "$(dirname "$data")"
-  echo "Descargando el ZIP oficial desde Zenodo al scratch del slot."
-  curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --speed-time 60 --speed-limit 65536 \
-    --output "$data.zenodo.part" 'https://zenodo.org/records/8219163/files/DOES.zip?download=1'
-  test "$(md5sum "$data.zenodo.part" | cut -d ' ' -f 1)" = "$digest"
-  mv -n -- "$data.zenodo.part" "$data"
+  echo "Falta el ZIP verificado del Mac en $data." >&2
+  exit 1
 fi
 test "$(md5sum "$data" | cut -d ' ' -f 1)" = "$digest"
 echo "ZIP de DOES verificado."

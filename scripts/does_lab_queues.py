@@ -1,6 +1,7 @@
 """Prepare both S004 slots, supervise the tmux queues, and fetch each completed run."""
 
 import argparse
+import fcntl
 import hashlib
 import shlex
 import subprocess
@@ -23,7 +24,11 @@ def ssh_args(slot):
 
 
 def remote(slot, command, **kwargs):
-    return subprocess.run([*ssh_args(slot), command], check=True, timeout=kwargs.pop("timeout", 45), **kwargs)
+    lock = ROOT / "experiments" / "does-lab-control" / "ssh.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        return subprocess.run([*ssh_args(slot), command], check=True, timeout=kwargs.pop("timeout", 45), **kwargs)
 
 
 def hash_file(path, algorithm):
@@ -88,9 +93,18 @@ def main():
     parser.add_argument("--preflight", action="store_true", help="solo consultar los dos slots")
     parser.add_argument("--slots", nargs="+", type=int, choices=[1, 2], default=[1, 2])
     parser.add_argument("--weights", type=Path, help="caché local con los pesos de ImageNet")
+    parser.add_argument("--attach", type=Path, help="retomar la supervisión de una campaña ya iniciada")
+    parser.add_argument("--python", help="intérprete CUDA preparado en el slot indicado")
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900
+    if args.attach:
+        destination = args.attach.resolve()
+        active = {}
+        for slot in dict.fromkeys(args.slots):
+            _, path = (destination / f"slot-{slot}.txt").read_text().splitlines()
+            active[slot] = Path(path)
+        return monitor(active, {}, destination, destination.name, deadline)
     if not args.preflight and deadline - time.time() < 3600:
         parser.error("Se requiere al menos una hora de GPU antes del margen final de 15 minutos.")
     if not args.preflight and subprocess.check_output(
@@ -129,6 +143,8 @@ def main():
         if slot not in slots:
             continue
         root, dataset, python = slots[slot]
+        if args.python:
+            python = Path(args.python)
         out = root / "runs"
         q = shlex.quote
         worker = shlex.join(["bash", "scripts/does_slot_queue.sh", str(slot), str(out), str(dataset),
@@ -142,6 +158,10 @@ def main():
         except subprocess.SubprocessError as error:
             completed[slot] = "falló el arranque"
             print(f"Slot {slot}: {error}", flush=True)
+    return monitor(active, completed, destination, campaign, deadline)
+
+
+def monitor(active, completed, destination, campaign, deadline):
     errors = {}
     last_progress = {}
     while active and time.time() < deadline + 600:
