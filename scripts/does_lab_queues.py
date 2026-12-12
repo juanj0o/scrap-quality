@@ -95,6 +95,7 @@ def main():
     parser.add_argument("--weights", type=Path, help="caché local con los pesos de ImageNet")
     parser.add_argument("--attach", type=Path, help="retomar la supervisión de una campaña ya iniciada")
     parser.add_argument("--python", help="intérprete CUDA preparado en el slot indicado")
+    parser.add_argument("--detach", action="store_true", help="dejar la cola en tmux sin conexión local")
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900
@@ -104,7 +105,7 @@ def main():
         for slot in dict.fromkeys(args.slots):
             _, path = (destination / f"slot-{slot}.txt").read_text().splitlines()
             active[slot] = Path(path)
-        return monitor(active, {}, destination, destination.name, deadline)
+        return monitor(active, {}, destination, destination.name, max(deadline, int(time.time()) + 600))
     if not args.preflight and deadline - time.time() < 3600:
         parser.error("Se requiere al menos una hora de GPU antes del margen final de 15 minutos.")
     if not args.preflight and subprocess.check_output(
@@ -148,7 +149,7 @@ def main():
         out = root / "runs"
         q = shlex.quote
         worker = shlex.join(["bash", "scripts/does_slot_queue.sh", str(slot), str(out), str(dataset),
-                             str(python), str(deadline)])
+                             str(python), str(deadline), "detached" if args.detach else "supervised"])
         (destination / f"slot-{slot}.txt").write_text(f"{hosts[slot][0]}\n{out}\n")
         try:
             remote(slot, f"mkdir -p {q(str(out))} && date +%s > {q(str(out / 'heartbeat'))} && "
@@ -158,6 +159,9 @@ def main():
         except subprocess.SubprocessError as error:
             completed[slot] = "falló el arranque"
             print(f"Slot {slot}: {error}", flush=True)
+    if args.detach:
+        print(f"Campaña {destination}. Slots iniciados: {sorted(active)}. Errores: {completed}.", flush=True)
+        return int(bool(completed))
     return monitor(active, completed, destination, campaign, deadline)
 
 

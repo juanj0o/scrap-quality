@@ -2,8 +2,8 @@
 # Trabajador remoto. El coordinador local lo lanza dentro de tmux.
 set -euo pipefail
 
-if [ "$#" -ne 5 ]; then
-  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH" >&2
+if [ "$#" -lt 5 ] || [ "$#" -gt 6 ]; then
+  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH [supervised|detached]" >&2
   exit 2
 fi
 slot=$1
@@ -11,6 +11,8 @@ out=$2
 data=$3
 python=$4
 deadline=$5
+mode=${6:-supervised}
+case "$mode" in supervised|detached) ;; *) exit 2 ;; esac
 export PYTHONPATH=src PYTHONUNBUFFERED=1 OMP_NUM_THREADS=2
 export TORCH_HOME="$HOME/scratch/work/cache/torch"
 mkdir -p "$out"
@@ -30,7 +32,10 @@ supervise() {
   trap 'kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 1' HUP INT TERM
   while kill -0 "$pid" 2>/dev/null; do
     now=$(date +%s)
-    heartbeat=$(cat "$out/heartbeat")
+    heartbeat=$now
+    if [ "$mode" = supervised ]; then
+      heartbeat=$(cat "$out/heartbeat" 2>/dev/null || true)
+    fi
     if [[ ! "$heartbeat" =~ ^[0-9]+$ ]] || (( now >= deadline || now - heartbeat > 360 )); then
       log "Se alcanzó el límite de la sesión o se perdió contacto con el coordinador en $id."
       kill -TERM -- "-$pid" 2>/dev/null || true
