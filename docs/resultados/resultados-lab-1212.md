@@ -50,3 +50,16 @@ E40 (la clase más rara, 211 recortes de 2 fotos en entrenamiento) es la que má
 ## Pendientes
 
 - `does-focal-g2-s0` (focal loss con γ = 2) y `does-ii-iii-raw-s0` (experimentos II y III: un entrenamiento sobre imágenes `raw`, evaluado en `raw` y en recortes). La primera vez se cortaron porque se cayó la máquina labo-s004-05. Se relanzaron en labo-s004-21, pero el aula quedó reservada hasta las 16:00, así que su estado se revisa después de esa hora.
+
+## Predicción por foto completa (test)
+
+Se combinan los recortes de cada foto del test (88 fotos) con `python -m scrap_quality.aggregate`. Archivos: `pile_metrics.json` y `pile_predictions.csv` en cada carpeta de `lab-1212/`.
+
+| Modelo | Accuracy (promedio de probabilidades) | Accuracy balanceada | Accuracy (voto mayoritario) |
+| --- | ---: | ---: | ---: |
+| ConvNeXt-Tiny ImageNet ft | 96,59 % | 96,86 % | 96,59 % |
+| IV · PreActResNet18 sin pesos | 86,36 % | 82,94 % | 86,36 % |
+| ResNet18 ImageNet ft | 85,23 % | 80,96 % | 85,23 % |
+| V · ResNet50 ImageNet | 81,82 % | 83,24 % | 82,95 % |
+
+Con 88 fotos, cada foto vale 1,1 puntos: las diferencias entre IV, ResNet18 y V son de 3 o 4 fotos. No es comparable con el experimento III del artículo (otro modelo, entrenado en `raw`, 176 imágenes).
