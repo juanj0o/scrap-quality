@@ -83,6 +83,14 @@ python -m scrap_quality.train --run-id does-i-augrare-sqrt-s0 \
 ```
 
 En la corrida 2 los pesos por clase van en `none`: sobremuestrear y además pesar la loss corrige el desbalance dos veces (el script avisa si se combinan). `config.json` guarda en `train_draws_per_epoch` cuántos recortes de cada clase se esperan por época. Lo que hay que mirar es el recall de E40 y E5H y la matriz de confusión, no solo la accuracy. Como E40 tiene solo 2 fotos de origen, la aumentación no agrega fotos nuevas: si E40 no mejora, también es un resultado para reportar.
+La CNN propia se entrena desde cero con la misma configuración que el experimento I, para que la comparación cambie solo la arquitectura:
+
+```bash
+# CNN moderna: bloques de ConvNeXt (depthwise 7x7, LayerNorm, GELU, atajo), anchos 32 a 256, 2,2 M de parámetros
+python -m scrap_quality.train --run-id mini-convnext-s0 --model mini_convnext --class-weights inverse
+```
+
+`mini_convnext` usa el diseño de ConvNeXt a escala chica: tallo *patchify* de 4×4 con stride 4, etapas de 2, 2, 6 y 2 bloques con 32, 64, 128 y 256 canales y una reducción 2×2 entre etapas. Un recorte de 256 termina en 256×8×8, como ResNet, así que los mapas de Grad-CAM tienen la misma resolución. Cuesta unos 0,46 GMAC por recorte, la quinta parte que ResNet18. Usa LayerNorm en lugar de BatchNorm, así que no depende de las estadísticas del lote. Es la ConvNeXt de torchvision con estos anchos y sin layer scale (un test lo verifica con los mismos pesos).
 
 Transfer learning desde ImageNet. Con `--frozen-epochs` se elige cuántas épocas iniciales se entrena solo la capa de clasificación, con la red base congelada:
 
@@ -99,7 +107,7 @@ Opciones principales (`python -m scrap_quality.train --help` para todas):
 
 | Opción | Valores | Para qué |
 | --- | --- | --- |
-| `--model` | `preact_resnet18`, `preact_resnet18_cifar`, `resnet18`, `resnet50`, `convnext_tiny`, `efficientnet_b0`, `vit_b_16` | Arquitectura |
+| `--model` | `preact_resnet18`, `preact_resnet18_cifar`, `texture_cnn`, `mini_convnext`, `resnet18`, `resnet50`, `convnext_tiny`, `regnet_y_400mf`, `vit_b_16` | Arquitectura |
 | `--pretrained` | | Pesos de ImageNet (modelos de torchvision) y normalización de ImageNet |
 | `--frozen-epochs` | 0 por defecto | Épocas iniciales con la red base congelada. Igual a `--epochs`: extracción de características |
 | `--finetune-lr-factor` | 0,1 por defecto | Factor del learning rate al descongelar la red base |
@@ -143,7 +151,44 @@ python -m scrap_quality.aggregate experiments/exp-I-s0
 
 Combina los recortes de cada foto del test por promedio de probabilidades y por voto mayoritario. Deja `pile_metrics.json` y `pile_predictions.csv`. No es comparable directamente con la accuracy por recorte.
 
-## 6. Mapas de explicación (Grad-CAM / LayerCAM)
+## 6. Composición por foto
+
+La etiqueta de DOES es una por foto, pero una pila puede estar mezclada. Juntando las predicciones de los recortes de cada foto se obtiene qué fracción de la foto el modelo asigna a cada clase y un mapa por zonas: una segmentación gruesa, sin etiquetas por píxel.
+
+Una sola vez, con el ZIP, se ubica cada recorte de validación y test dentro de su foto (unos minutos). Se usa el mismo template matching de `links/`, sobre la foto armada con sus dos mitades raw. Se prueban las mitades lado a lado y una arriba de otra, porque algunas fotos están giradas por EXIF.
+
+```bash
+pip install -e '.[analysis]'
+python -m scrap_quality.positions --data data/does-v1/DOES.zip
+```
+
+Deja `links/positions.csv` (conviene subirlo al repo) e imprime el score mediano: tiene que dar más de 0,9, con pocos recortes por debajo de 0,85. Después, para cada corrida:
+
+```bash
+python -m scrap_quality.composition experiments/<run_id>
+```
+
+- `composition.csv`: por foto, la clase real, la dominante, la fracción de recortes de cada clase predicha, la homogeneidad (fracción de la clase dominante), la entropía normalizada y la accuracy de sus recortes.
+- `composition_summary.json`: lo mismo por clase real, y la correlación entre homogeneidad y accuracy de cada foto.
+- `composition_maps.png`: cada foto con un color por clase predicha en cada zona. Por clase, la foto más homogénea y la menos homogénea (regla fija). Con `--photos` se eligen fotos puntuales, por ejemplo las que fallan.
+
+## 7. Test-time augmentation
+
+```bash
+python -m scrap_quality.tta experiments/<run_id>
+```
+
+Evalúa el mismo `best.pt` en validación y test promediando las probabilidades de las 8 simetrías de cada recorte (giros de 90° con y sin espejo), sin volver a entrenar. En la misma pasada guarda la predicción sin TTA, así la comparación es exacta, y cuenta cuántos recortes pasan de error a acierto y al revés. Deja `experiments/<run_id>/tta/` con el formato de una corrida, así que `python -m scrap_quality.aggregate experiments/<run_id>/tta` da la predicción por foto con TTA. Como los modelos se entrenaron sin giros, la TTA puede empeorar: se adopta solo si mejora la validación, una regla fijada antes de mirar el test.
+
+## 8. Proyección de las características (PCA y t-SNE)
+
+```bash
+python -m scrap_quality.embeddings experiments/<run_id>
+```
+
+Toma el vector que la red pasa a la capa de clasificación para hasta 400 recortes de test por clase (muestra fija), lo normaliza y lo proyecta con PCA y t-SNE (perplejidad 30). Deja `embeddings.png`, `embeddings.csv` y `embeddings_summary.json` con la pureza de vecinos por clase: la fracción de los 10 vecinos más cercanos de otras fotos que son de la misma clase. Los vecinos de la misma foto no cuentan, porque los recortes de una foto se parecen entre sí por la luz y la pila. En t-SNE no tienen significado ni las distancias entre grupos lejanos ni el tamaño de los grupos.
+
+## 9. Mapas de explicación (Grad-CAM / LayerCAM)
 
 ```bash
 python -m scrap_quality.explain experiments/exp-I-s0 --method gradcam --per-class 2
@@ -173,7 +218,7 @@ Toma los 6 pares real → predicha con más errores del test. En el experimento 
 
 Los mapas muestran qué zonas suben el puntaje de la clase predicha. Sirven para detectar atajos (fondo, contenedor, iluminación), pero no prueban causalidad.
 
-## 7. Sumar un modelo o una loss
+## 10. Sumar un modelo o una loss
 
 - **Modelo nuevo:** agregar una entrada en `MODELS` de `src/scrap_quality/models.py`. Recibe `(num_classes, pretrained)` y devuelve un `nn.Module` que da logits.
 - **Loss nueva** (focal, class-balanced): agregar una rama en `build_loss` de `src/scrap_quality/train.py` y usarla con `--loss`.

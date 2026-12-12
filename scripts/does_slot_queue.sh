@@ -2,8 +2,8 @@
 # Trabajador remoto. El coordinador local lo lanza dentro de tmux.
 set -euo pipefail
 
-if [ "$#" -ne 5 ]; then
-  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH" >&2
+if [ "$#" -lt 5 ] || [ "$#" -gt 7 ]; then
+  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH [supervised|detached] [noche-1112|final]" >&2
   exit 2
 fi
 slot=$1
@@ -11,6 +11,10 @@ out=$2
 data=$3
 python=$4
 deadline=$5
+mode=${6:-supervised}
+queue=${7:-noche-1112}
+case "$mode" in supervised|detached) ;; *) exit 2 ;; esac
+case "$queue" in noche-1112|final) ;; *) exit 2 ;; esac
 export PYTHONPATH=src PYTHONUNBUFFERED=1 OMP_NUM_THREADS=2
 export TORCH_HOME="$HOME/scratch/work/cache/torch"
 mkdir -p "$out"
@@ -30,7 +34,10 @@ supervise() {
   trap 'kill -TERM -- "-$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; exit 1' HUP INT TERM
   while kill -0 "$pid" 2>/dev/null; do
     now=$(date +%s)
-    heartbeat=$(cat "$out/heartbeat")
+    heartbeat=$now
+    if [ "$mode" = supervised ]; then
+      heartbeat=$(cat "$out/heartbeat" 2>/dev/null || true)
+    fi
     if [[ ! "$heartbeat" =~ ^[0-9]+$ ]] || (( now >= deadline || now - heartbeat > 360 )); then
       log "Se alcanzó el límite de la sesión o se perdió contacto con el coordinador en $id."
       kill -TERM -- "-$pid" 2>/dev/null || true
@@ -76,21 +83,45 @@ supervise "preparación" bash scripts/does_slot_setup.sh "$data" "$python" "$cam
 python=$(cat "$campaign/python-path")
 log "Slot $slot listo para entrenar"
 
-case "$slot" in
-  1)
+case "$queue:$slot" in
+  noche-1112:1)
     run does-iv-s0 75 --model preact_resnet18 --class-weights none
     run does-v-resnet50-s0 160 --model resnet50 --pretrained --class-weights none
     run does-focal-g2-s0 75 --model preact_resnet18 --class-weights inverse --loss focal --focal-gamma 2
     run does-ii-iii-raw-s0 25 --model preact_resnet18 --unit raw --labels grades \
       --manifest manifests/does-v1/raw.csv --test-tiles-manifest manifests/does-v1/tiles.csv --class-weights inverse
     ;;
-  2)
+  noche-1112:2)
     run does-convnext-tiny-smoke-s0 15 --model convnext_tiny --pretrained --class-weights inverse \
       --epochs 2 --frozen-epochs 1 --max-per-class 8 --workers 0 --skip-test
     run does-convnext-tiny-full-s0 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5
     run does-resnet18-ft-s0 100 --model resnet18 --pretrained --class-weights inverse --frozen-epochs 5
     ;;
-  *) echo "Slot desconocido: $slot" >&2; exit 2 ;;
+  # tanda final: cada corrida cambia una sola cosa respecto de una ya hecha
+  final:1)
+    # CNN propia, clásica y moderna, con la receta del experimento I
+    run does-texture-cnn-s0 80 --model texture_cnn --class-weights inverse
+    run does-mini-convnext-s0 80 --model mini_convnext --class-weights inverse
+    # extracción de características: la red base nunca se entrena
+    run does-convnext-tiny-frozen-s0 100 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 50
+    run does-resnet18-frozen-s0 50 --model resnet18 --pretrained --class-weights inverse --frozen-epochs 50
+    run does-resnet18-scratch-s0 75 --model resnet18 --class-weights inverse
+    # desbalance sobre PreActResNet18: aumentación en todas las clases, sobremuestreo y lo que pidió el profe
+    run does-aug-s0 75 --model preact_resnet18 --class-weights inverse --augment flip_rot90
+    run does-sqrt-s0 75 --model preact_resnet18 --class-weights none --sampler sqrt
+    run does-i-augrare-s0 75 --model preact_resnet18 --class-weights inverse \
+      --augment flip_rot90_crop --augment-classes E40,E5H
+    run does-i-augrare-sqrt-s0 75 --model preact_resnet18 --class-weights none --sampler sqrt \
+      --augment flip_rot90_crop --augment-classes E40,E5H
+    ;;
+  final:2)
+    # variantes del mejor modelo (ConvNeXt-Tiny con fine-tuning)
+    run does-convnext-tiny-ft-noweights-s0 250 --model convnext_tiny --pretrained --class-weights none --frozen-epochs 5
+    run does-convnext-tiny-ft-aug-s0 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5 \
+      --augment flip_rot90
+    run does-convnext-tiny-ft-s1 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5 --seed 1
+    ;;
+  *) echo "Cola desconocida: $queue:$slot" >&2; exit 2 ;;
 esac
 if ((deferred)); then
   exit 3

@@ -14,7 +14,7 @@ def tiny_loader(n=8):
     return DataLoader(TensorDataset(x, y, torch.arange(n)), batch_size=4)
 
 
-@pytest.mark.parametrize("name", ["preact_resnet18", "resnet18"])
+@pytest.mark.parametrize("name", ["preact_resnet18", "resnet18", "convnext_tiny", "regnet_y_400mf"])
 def test_frozen_backbone_trains_only_the_head(name):
     model = build_model(name, num_classes=9)
     set_backbone_trainable(model, False)
@@ -56,3 +56,9 @@ def test_every_model_exposes_a_linear_head_with_one_output_per_class(name):
 def test_models_without_imagenet_weights_reject_pretrained(name):
     with pytest.raises(ValueError):
         build_model(name, num_classes=9, pretrained=True)
+
+
+def test_adamw_decouples_weight_decay():
+    model = build_model("resnet18", num_classes=9)
+    optimizer = make_optimizer(model, "adamw", 1e-3, 0.05)
+    assert isinstance(optimizer, torch.optim.AdamW) and optimizer.defaults["weight_decay"] == 0.05

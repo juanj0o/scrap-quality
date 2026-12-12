@@ -12,7 +12,7 @@ from PIL import Image
 
 from scrap_quality.explain import (CAM, TARGET_LAYERS, explain_confusions, explain_run, map_correlation,
                                    normalize_maps, parse_pairs, resolve_layer, select_confusions, select_examples)
-from scrap_quality.models import build_model
+from scrap_quality.models import MODELS, build_model
 
 
 class Spotlight(torch.nn.Module):
@@ -50,13 +50,18 @@ def test_gradcam_highlights_the_bright_region():
     assert cam[0, :2, :2].mean() > 0.9 and cam[0, 5:, 5:].max() < 0.1
 
 
-@pytest.mark.parametrize("name", ["preact_resnet18", "resnet18"])
+@pytest.mark.parametrize("name", sorted(TARGET_LAYERS))
 @pytest.mark.parametrize("method", ["gradcam", "layercam"])
 def test_real_models_give_normalized_maps_of_input_size(name, method):
     model = build_model(name, num_classes=9)
     cam, probs = CAM(model, resolve_layer(model, TARGET_LAYERS[name]), method)(torch.randn(2, 3, 64, 64))
     assert cam.shape == (2, 64, 64) and probs.shape == (2, 9)
     assert cam.min() >= 0 and cam.max() <= 1 + 1e-6
+
+
+def test_every_convolutional_model_has_a_default_layer():
+    # vit_b_16 no tiene capa convolucional: le corresponde attention rollout
+    assert set(TARGET_LAYERS) == set(MODELS) - {"vit_b_16"}
 
 
 def test_flat_maps_stay_flat_instead_of_amplifying_rounding_noise():

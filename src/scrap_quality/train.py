@@ -159,6 +159,9 @@ def make_optimizer(model, name, lr, weight_decay):
     params = [p for p in model.parameters() if p.requires_grad]
     if name == "adam":
         return torch.optim.Adam(params, lr=lr, weight_decay=weight_decay)
+    if name == "adamw":
+        # weight decay desacoplado (Loshchilov y Hutter, 2019), el optimizador con el que se entrena ConvNeXt
+        return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
     return torch.optim.SGD(params, lr=lr, momentum=0.9, weight_decay=weight_decay)
 
 
@@ -260,7 +263,8 @@ def main(argv=None):
                         help="with_bg: 9 salidas como el artículo; grades: 8, sin recortes BG")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--optimizer", default="adam", choices=["adam", "sgd"])
+    parser.add_argument("--optimizer", default="adam", choices=["adam", "adamw", "sgd"],
+                        help="adamw: weight decay desacoplado; usarlo con --weight-decay, p. ej. 0.05")
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=0.0)
     parser.add_argument("--loss", default="ce", choices=["ce", "focal"])

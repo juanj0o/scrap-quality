@@ -36,7 +36,12 @@ def hash_file(path, algorithm):
         return hashlib.file_digest(handle, algorithm).hexdigest()
 
 
-def prepare(slot, scratch, bundle, campaign, weights):
+# pesos de ImageNet que necesita cada slot en cada tanda
+WEIGHTS = {"noche-1112": {1: ["resnet50-11ad3fa6.pth"], 2: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"]},
+           "final": {1: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"], 2: ["convnext_tiny-983f1562.pth"]}}
+
+
+def prepare(slot, scratch, bundle, campaign, weights, queue="noche-1112"):
     root = Path(scratch) / "work" / "scrap-quality-queues" / campaign
     dataset = Path(scratch) / "downloads" / "does-v1" / "DOES.zip"
     python = Path(scratch) / "work" / "scrap-quality-does-i" / "venv" / "bin" / "python"
@@ -49,8 +54,7 @@ def prepare(slot, scratch, bundle, campaign, weights):
                      f"{q(str(root / 'repo'))}", stdin=handle, timeout=150)
     if weights is not None:
         cache = Path(scratch) / "work" / "cache" / "torch" / "hub" / "checkpoints"
-        filenames = {1: ["resnet50-11ad3fa6.pth"],
-                     2: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"]}[slot]
+        filenames = WEIGHTS[queue][slot]
         print(f"Slot {slot}: validando y copiando pesos de ImageNet.", flush=True)
         with tempfile.TemporaryDirectory() as temporary:
             package = Path(temporary) / "weights.tar"
@@ -95,6 +99,9 @@ def main():
     parser.add_argument("--weights", type=Path, help="caché local con los pesos de ImageNet")
     parser.add_argument("--attach", type=Path, help="retomar la supervisión de una campaña ya iniciada")
     parser.add_argument("--python", help="intérprete CUDA preparado en el slot indicado")
+    parser.add_argument("--detach", action="store_true", help="dejar la cola en tmux sin conexión local")
+    parser.add_argument("--queue", choices=sorted(WEIGHTS), default="noche-1112",
+                        help="tanda de corridas: noche-1112 (la del 11/12) o final (CNN propias, modos y desbalance)")
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900
@@ -104,7 +111,7 @@ def main():
         for slot in dict.fromkeys(args.slots):
             _, path = (destination / f"slot-{slot}.txt").read_text().splitlines()
             active[slot] = Path(path)
-        return monitor(active, {}, destination, destination.name, deadline)
+        return monitor(active, {}, destination, destination.name, max(deadline, int(time.time()) + 600))
     if not args.preflight and deadline - time.time() < 3600:
         parser.error("Se requiere al menos una hora de GPU antes del margen final de 15 minutos.")
     if not args.preflight and subprocess.check_output(
@@ -135,7 +142,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         bundle = Path(work) / "code.bundle"
         subprocess.run(["git", "bundle", "create", str(bundle), "HEAD"], cwd=ROOT, check=True)
-        slots = {slot: prepare(slot, scratch, bundle, campaign, args.weights)
+        slots = {slot: prepare(slot, scratch, bundle, campaign, args.weights, args.queue)
                  for slot, (_, scratch) in hosts.items()}
     active = {}
     completed = {}
@@ -148,7 +155,8 @@ def main():
         out = root / "runs"
         q = shlex.quote
         worker = shlex.join(["bash", "scripts/does_slot_queue.sh", str(slot), str(out), str(dataset),
-                             str(python), str(deadline)])
+                             str(python), str(deadline), "detached" if args.detach else "supervised",
+                             args.queue])
         (destination / f"slot-{slot}.txt").write_text(f"{hosts[slot][0]}\n{out}\n")
         try:
             remote(slot, f"mkdir -p {q(str(out))} && date +%s > {q(str(out / 'heartbeat'))} && "
@@ -158,6 +166,9 @@ def main():
         except subprocess.SubprocessError as error:
             completed[slot] = "falló el arranque"
             print(f"Slot {slot}: {error}", flush=True)
+    if args.detach:
+        print(f"Campaña {destination}. Slots iniciados: {sorted(active)}. Errores: {completed}.", flush=True)
+        return int(bool(completed))
     return monitor(active, completed, destination, campaign, deadline)
 
 

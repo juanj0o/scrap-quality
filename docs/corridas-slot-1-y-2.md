@@ -112,3 +112,36 @@ Receta común: **50 épocas, 256 × 256, batch 32, semilla 0, Adam 0,001, weight
 - El coordinador trae cada corrida completa a `experiments/does-lab-<fecha>/<run_id>/`, valida los SHA-256 y conserva los archivos de configuración, historial, métricas, predicciones, checkpoint y log. También registra el commit, slot y hostname. Para II/III, `metrics.json.test` es III y `metrics.json.test_tiles` es II.
 - Validá 50 filas de historial para cada corrida completa, la época elegida y una predicción por ID del test correspondiente. ConvNeXt smoke debe tener dos épocas y solo validación. Registrá los IDs terminados y los pospuestos, y entregá los artefactos al equipo por el destino acordado. Al repo subí solo el resumen y métricas pequeñas. Los pesos, el ZIP y las predicciones masivas se preservan fuera de Git.
 - Si se corta el coordinador, comprobá el estado después de recuperar acceso. Para volver a supervisar o recuperar paquetes de una campaña existente, usá `--attach experiments/does-lab-<fecha> --slots <slot>` con el mismo `--until`. `tmux` mantiene el proceso ante cortes breves. Si el trabajador terminó por pérdida de contacto o reinicio, guardá el intento anterior. Si el intento tiene `last.pt`, el entrenador puede retomarlo manualmente con el mismo comando y `--resume`, manteniendo juntos `last.pt`, `best.pt`, `history.csv` y `config.json`. Las colas de este PR arrancan campañas nuevas. Para un intento previo sin `last.pt`, hace falta entrenar desde cero. Consultá la [guía de reanudación](como-entrenar.md#si-la-corrida-se-corta). Evitá relanzar las corridas ya verificadas.
+
+### Apagar la computadora local durante una corrida
+
+Para lanzar **solo el slot que ya tiene el ZIP y el entorno CUDA**, agregá `--slots 2 --detach` al comando de lanzamiento (cambiá el número si corresponde). Guardá la ruta de campaña que imprime el comando y esperá a que confirme el inicio de la sesión tmux antes de apagar la computadora. El modo desacoplado conserva el límite horario remoto de `--until` y empaqueta cada corrida en scratch. La desconexión local no detiene el trabajador en ese modo.
+
+Cuando vuelvas a conectar la VPN, ejecutá el coordinador con `--attach experiments/does-lab-<fecha>`, el mismo `--slots`, `--data` y `--until` para bajar los artefactos. También se puede recuperar después del límite de cómputo si los archivos siguen en scratch. Una campaña iniciada sin `--detach` conserva su supervisor de conexión. El reinicio del servidor sigue terminando los procesos de tmux.
+
+## 6. Tanda final
+
+La tanda `final` agrega lo que falta para el informe. Cada corrida cambia una sola cosa respecto de una ya hecha. Se lanza igual que la anterior, con `--queue final`. Antes de lanzarla, bajá con `--attach` lo que haya quedado de la tanda anterior. El repositorio tiene que estar limpio, porque el coordinador transfiere el commit exacto.
+
+```bash
+python3 scripts/does_lab_queues.py --data "$DOES_ZIP" --until "2026-12-14 07:00" --weights .lab-assets/weights \
+  --python '/ruta/remota/verificada/venv/bin/python' --queue final --detach
+```
+
+Usa los mismos pesos de la tanda anterior (ConvNeXt-Tiny y ResNet18). El preflight muestra el hostname de cada slot. Si un slot cae en una máquina que no tiene el ZIP en su scratch, copiarlo tarda unas tres horas. En ese caso, lanzá primero el slot que ya lo tiene, con `--slots`.
+
+| Slot | ID y orden | Qué cambia | Tiempo estimado |
+| --- | --- | --- | --- |
+| 1 | `does-texture-cnn-s0` | CNN propia clásica, receta del experimento I | 1 h |
+| 1 | `does-mini-convnext-s0` | CNN propia moderna (bloques de ConvNeXt), receta del experimento I | 1 h |
+| 1 | `does-convnext-tiny-frozen-s0` | ConvNeXt-Tiny con la red base congelada las 50 épocas | 1,2 h |
+| 1 | `does-resnet18-frozen-s0` | ResNet18 con la red base congelada las 50 épocas | 0,5 h |
+| 1 | `does-resnet18-scratch-s0` | ResNet18 desde cero | 1 h |
+| 1 | `does-aug-s0` | Experimento I con espejos y giros en todas las clases | 1 h |
+| 1 | `does-sqrt-s0` | Experimento I con sobremuestreo raíz en lugar de pesos | 1 h |
+| 1 | `does-i-augrare-s0`, `does-i-augrare-sqrt-s0` | Aumentación solo en E40 y E5H, como en `pedidos_profe.sh` | 2 h |
+| 2 | `does-convnext-tiny-ft-noweights-s0` | ConvNeXt-Tiny ft sin pesos por clase (en PreActResNet18, sacarlos mejoró de 68 a 73 %) | 3,4 h |
+| 2 | `does-convnext-tiny-ft-aug-s0` | ConvNeXt-Tiny ft con espejos y giros | 3,4 h |
+| 2 | `does-convnext-tiny-ft-s1` | ConvNeXt-Tiny ft con semilla 1, para medir la variación entre semillas | 3,4 h |
+
+Lanzando el sábado a la tarde, terminan el domingo de madrugada. Las que no entren antes de `--until` quedan pospuestas, sin cortarse a mitad.

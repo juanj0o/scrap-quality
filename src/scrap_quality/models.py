@@ -81,6 +81,63 @@ class TextureCNN(nn.Module):
         return self.fc(self.dropout(x))
 
 
+class LayerNorm2d(nn.LayerNorm):
+    """LayerNorm sobre los canales de cada posición de un tensor (N, C, H, W)."""
+
+    def forward(self, x):
+        return super().forward(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+
+
+class ConvNeXtBlock(nn.Module):
+    """Bloque de ConvNeXt (Liu et al. 2022): conv depthwise 7x7, LayerNorm, cuello de botella
+    invertido (1x1 que expande 4 veces, GELU, 1x1 que vuelve) y atajo residual."""
+
+    def __init__(self, channels: int):
+        super().__init__()
+        self.dwconv = nn.Conv2d(channels, channels, kernel_size=7, padding=3, groups=channels)
+        self.norm = nn.LayerNorm(channels, eps=1e-6)
+        # las 1x1 se escriben como capas lineales sobre el último eje (canales al final)
+        self.expand = nn.Linear(channels, 4 * channels)
+        self.act = nn.GELU()
+        self.reduce = nn.Linear(4 * channels, channels)
+
+    def forward(self, x):
+        out = self.dwconv(x).permute(0, 2, 3, 1)
+        out = self.reduce(self.act(self.expand(self.norm(out))))
+        return x + out.permute(0, 3, 1, 2)
+
+
+class MiniConvNeXt(nn.Module):
+    """CNN propia moderna: anchos 32, 64, 128 y 256 con bloques de ConvNeXt. Tallo patchify
+    4x4 con stride 4 y una reducción 2x2 entre etapas, así que un recorte de 256 termina
+    en 256 x 8 x 8, la misma resolución final que ResNet. Sin layer scale ni stochastic depth:
+    con 12 bloques no hacen falta."""
+
+    def __init__(self, num_classes: int, widths=(32, 64, 128, 256), depths=(2, 2, 6, 2)):
+        super().__init__()
+        self.stem = nn.Sequential(nn.Conv2d(3, widths[0], kernel_size=4, stride=4), LayerNorm2d(widths[0], eps=1e-6))
+        stages = []
+        for i, (width, depth) in enumerate(zip(widths, depths)):
+            layers = []
+            if i > 0:
+                layers += [LayerNorm2d(widths[i - 1], eps=1e-6),
+                           nn.Conv2d(widths[i - 1], width, kernel_size=2, stride=2)]
+            layers += [ConvNeXtBlock(width) for _ in range(depth)]
+            stages.append(nn.Sequential(*layers))
+        self.stages = nn.Sequential(*stages)
+        self.norm = nn.LayerNorm(widths[-1], eps=1e-6)
+        self.fc = nn.Linear(widths[-1], num_classes)
+        self.head_path = "fc"
+        for m in self.modules():
+            if isinstance(m, (nn.Conv2d, nn.Linear)):
+                nn.init.trunc_normal_(m.weight, std=0.02)
+                nn.init.zeros_(m.bias)
+
+    def forward(self, x):
+        out = self.stages(self.stem(x))
+        return self.fc(self.norm(out.mean(dim=(2, 3))))
+
+
 def torchvision_model(name: str, head_path: str):
     """Modelo de torchvision con la última capa reemplazada por una de num_classes salidas."""
 
@@ -106,16 +163,17 @@ MODELS = {
     "texture_cnn": lambda n, pretrained: TextureCNN(n),
     "preact_resnet18": lambda n, pretrained: PreActResNet18(n, "imagenet"),
     "preact_resnet18_cifar": lambda n, pretrained: PreActResNet18(n, "cifar"),
+    "mini_convnext": lambda n, pretrained: MiniConvNeXt(n),
     "resnet18": torchvision_model("resnet18", "fc"),
     "resnet50": torchvision_model("resnet50", "fc"),
     "convnext_tiny": torchvision_model("convnext_tiny", "classifier.2"),
-    "efficientnet_b0": torchvision_model("efficientnet_b0", "classifier.1"),
+    "regnet_y_400mf": torchvision_model("regnet_y_400mf", "fc"),
     "vit_b_16": torchvision_model("vit_b_16", "heads.head"),  # requiere --img-size 224
 }
 
 
 # modelos que solo se entrenan desde cero: no tienen pesos de ImageNet
-NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar", "texture_cnn"}
+NO_PRETRAINED = {"preact_resnet18", "preact_resnet18_cifar", "texture_cnn", "mini_convnext"}
 
 
 def build_model(name: str, num_classes: int, pretrained: bool = False) -> nn.Module:

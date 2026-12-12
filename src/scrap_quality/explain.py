@@ -42,12 +42,14 @@ from scrap_quality.models import build_model
 
 # Última etapa convolucional de cada modelo: resolución espacial baja pero máxima semántica.
 TARGET_LAYERS = {
+    "texture_cnn": "features.-1",
+    "mini_convnext": "stages.-1",
     "preact_resnet18": "layers.-1",
     "preact_resnet18_cifar": "layers.-1",
     "resnet18": "layer4.-1",
     "resnet50": "layer4.-1",
     "convnext_tiny": "features.-1",
-    "efficientnet_b0": "features.-1",
+    "regnet_y_400mf": "trunk_output.-1",
 }
 METHODS = ("gradcam", "layercam")
 
@@ -142,7 +144,7 @@ def load_run(run: Path, method: str, layer: str | None, device: str):
         raise ValueError(f"sin capa por defecto para {config['model']!r}: pasar --layer "
                          "(para vit_b_16 corresponde attention rollout)")
     model = build_model(config["model"], len(labels), pretrained=False)
-    model.load_state_dict(torch.load(run / "best.pt", map_location=device))
+    model.load_state_dict(torch.load(run / "best.pt", map_location=device, weights_only=True))
     model.to(device)
     return config, labels, layer, CAM(model, resolve_layer(model, layer), method)
 
