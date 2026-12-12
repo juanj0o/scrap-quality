@@ -2,7 +2,7 @@
 
 Proyecto de Visión Artificial sobre clasificación de grados de chatarra en DOES. **Primero reproducimos los experimentos I–V del artículo de DOES; después intentamos mejorar sus resultados.** A continuación evaluamos la predicción por foto completa de la pila como una unidad distinta. Una línea independiente explora detección de cobre con SteelDS.
 
-**Estado:** repo inicial con protocolo, estructura y métricas básicas. No contiene datasets, modelos entrenados, seis variantes, mapas de explicación ni resultados medidos. La Tabla 6 del artículo informa **68,09% de accuracy** para su experimento I (PreActResNet18, entrenamiento y test por recortes); es un resultado publicado, no reproducido por este repo. El código del modelo de validación no fue liberado, así que registraremos las decisiones necesarias para reimplementarlo.
+**Estado:** la reimplementación del [Experimento I](docs/resultados/experimento-i.md) obtuvo **68,22 % de accuracy** por recorte en el test oficial. La Tabla 6 del artículo informa **68,09 %**. La ficha de reproducción y el [roadmap](docs/roadmap-experimentos.md) documentan las condiciones y los experimentos pendientes.
 
 ## Fuentes
 

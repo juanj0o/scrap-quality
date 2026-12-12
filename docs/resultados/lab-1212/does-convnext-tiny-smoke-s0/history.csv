@@ -1,0 +1,3 @@
+epoch,train_loss,train_accuracy,val_loss,val_accuracy,val_macro_f1_present,val_balanced_accuracy,seconds,stage,train_seconds,val_seconds
+1,2.21149,0.12500,1.86812,0.32812,0.27788,0.32812,1.4,frozen,0.908,0.499
+2,1.78279,0.44444,1.39068,0.64062,0.63067,0.64062,0.7,full,0.541,0.175

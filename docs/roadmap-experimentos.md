@@ -1,6 +1,6 @@
 # Roadmap de experimentos
 
-**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** no se descargaron datos ni se ejecutaron entrenamientos en este repo.
+**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** el [Experimento I](resultados/experimento-i.md) tiene resultados verificados. La reproducción II–V sigue pendiente. La [receta de ConvNeXt Tiny](convnext-tiny.md) está preparada como variante sobre recortes.
 
 ## Preguntas, en orden
 
@@ -36,6 +36,19 @@ El artículo dice que conservó el mejor checkpoint, pero no especifica todo el 
 | 4. Predicción por foto | Comparar modelo entrenado con imágenes `raw` y agregación de recortes en las mismas fotos. Verificar la relación recorte–foto antes de agregar. | Una predicción por foto, métricas e incertidumbre a nivel foto/grupo; nunca comparar directamente su accuracy con el 68,09% por recorte. |
 | 5. Incertidumbre y errores | Calibrar y fijar abstención en validación; revisar errores y mapas explicativos en ejemplos predefinidos. | Cobertura–desempeño, abstención por clase y catálogo de errores. Los mapas son descriptivos. |
 | 6. SteelDS | Auditar anotaciones y separar secuencias antes de extraer fotogramas; entrenar una referencia de detección o segmentación de cobre visible. | Métricas propias de detección/segmentación, incluidos falsos negativos; análisis separado de DOES. |
+
+## Corridas pendientes
+
+El inventario del repositorio confirma resultados y mapas para el Experimento I. Para los siguientes experimentos aún faltan resultados verificables:
+
+| Trabajo | Qué falta |
+| --- | --- |
+| II y III | Entrenar una sola PreActResNet18 con imágenes `raw` y pesos por clase. Ya existe el manifiesto `raw`. Falta adaptar el flujo para evaluar ese mismo checkpoint sobre el test de recortes (II) y el test `raw` (III) y registrar cada unidad. |
+| IV | Entrenar PreActResNet18 por recorte sin pesos por clase. Es el control directo del Experimento I. |
+| V | Entrenar ResNet50 con pesos iniciales de ImageNet por recorte y sin pesos por clase. |
+| Variantes por recorte | ConvNeXt Tiny, focal loss, aumentación dirigida a E40 y E5H, la misma aumentación con sobremuestreo, y las corridas de CNN de texturas y ResNet18 con transferencia que se elijan para la matriz del TP. |
+
+La predicción por foto, calibración y abstención, y SteelDS siguen como etapas posteriores. Las corridas o análisis hechos fuera del repositorio pueden incorporarse al inventario cuando se publiquen sus artefactos.
 
 ## Reglas de comparación
 
