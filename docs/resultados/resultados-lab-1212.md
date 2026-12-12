@@ -1,0 +1,52 @@
+# Resultados del laboratorio · 11 y 12 de diciembre
+
+Corridas en el laboratorio S004 (RTX 4090) con el commit `be9a438` de la rama `exp/does-lab-queues`. Los archivos de cada corrida (`config.json`, `history.csv`, `metrics.json`) están en `docs/resultados/lab-1212/<run_id>/`. El experimento I es la corrida anterior `does-i-full-cuda-s0-7fbf039` ([detalle](experimento-i.md)).
+
+Protocolo común: 50 épocas, batch 32, recortes de 256 × 256, Adam con LR 0,001, weight decay 0, semilla 0, sin aumentación. La mejor época se elige por accuracy de validación y se evalúa una sola vez en el test oficial de recortes (8.131 recortes). En los modelos preentrenados en ImageNet se entrenan 5 épocas solo la capa nueva y después toda la red con LR 0,0001.
+
+## Resultados principales (test oficial de recortes)
+
+| Experimento | Modelo | Accuracy | Artículo (Tabla 6) | Macro F1 | Accuracy balanceada |
+| --- | --- | ---: | ---: | ---: | ---: |
+| I | PreActResNet18 desde cero, CE con pesos inversos | 68,22 % | 68,09 % | 65,52 % | 65,12 % |
+| IV | PreActResNet18 desde cero, CE sin pesos | 72,88 % | 64,57 % | 71,80 % | 70,49 % |
+| V | ResNet50 ImageNet, CE sin pesos | 75,14 % | 59,20 % | 74,52 % | 73,26 % |
+| Mejora | ResNet18 ImageNet, fine-tuning, CE con pesos inversos | 77,75 % | — | 76,31 % | 74,88 % |
+| Mejora | **ConvNeXt-Tiny ImageNet, fine-tuning, CE con pesos inversos** | **88,43 %** | — | **89,03 %** | **87,88 %** |
+
+Macro F1 y accuracy balanceada promedian los 8 grados presentes en el test (el test no tiene recortes BG).
+
+## Recall por grado (test)
+
+| Modelo | E1 | E2 | E3 | E40 | E5H | E6 | E8 | EHRB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| I · PreActResNet18 con pesos | 42,1 | 53,6 | 92,4 | 22,4 | 48,8 | 90,9 | 90,9 | 79,8 |
+| IV · PreActResNet18 sin pesos | 57,8 | 57,2 | 85,7 | 45,0 | 56,9 | 92,2 | 93,6 | 75,4 |
+| V · ResNet50 ImageNet | 58,2 | 76,5 | 88,7 | 35,3 | 56,2 | 93,5 | 94,4 | 83,5 |
+| ResNet18 ImageNet ft | 73,7 | 68,1 | 84,5 | 36,2 | 61,9 | 96,2 | 97,6 | 80,9 |
+| ConvNeXt-Tiny ImageNet ft | 85,8 | 82,4 | 89,8 | 75,6 | 84,9 | 93,0 | 97,6 | 93,9 |
+
+E40 (la clase más rara, 211 recortes de 2 fotos en entrenamiento) es la que más mejora con ConvNeXt-Tiny: de 22,4 % a 75,6 % de recall.
+
+## Detalle de cada corrida
+
+| run_id | Mejor época | Accuracy de validación | Tiempo de entrenamiento | Latencia (ms/imagen, batch 1) |
+| --- | ---: | ---: | ---: | ---: |
+| `does-i-full-cuda-s0-7fbf039` | 34 | 94,80 % | 59 min | 0,48 |
+| `does-iv-s0` | 45 | 95,80 % | 58 min | 0,48 |
+| `does-v-resnet50-s0` | 42 | 97,50 % | 2 h 26 min | 1,24 |
+| `does-resnet18-ft-s0` | 20 | 97,65 % | 1 h 1 min | 0,52 |
+| `does-convnext-tiny-full-s0` | 41 | 98,54 % | 3 h 24 min | 1,37 |
+
+`does-convnext-tiny-smoke-s0` es solo una prueba de humo (8 recortes por clase, 2 épocas, sin test): no va al póster.
+
+## Cuidado al interpretar
+
+- **Validación vs. test.** La validación da entre 95 % y 99 %, y el test entre 68 % y 88 %. La validación sale del mismo conjunto de entrenamiento y puede compartir capturas con él, así que es optimista. Las comparaciones se hacen solo con el test.
+- **IV y V superan al artículo** por más de 8 y 15 puntos. La selección de checkpoint y el split de validación son decisiones nuestras (el artículo no las publica), así que la diferencia no se puede atribuir a una sola causa.
+- **ConvNeXt-Tiny cambia dos cosas a la vez** respecto de I: arquitectura y preentrenamiento. ResNet18 ImageNet (77,75 %) sirve para separar el efecto del preentrenamiento del de la arquitectura.
+- Todas las corridas tienen una sola semilla (0).
+
+## Pendientes
+
+- `does-focal-g2-s0` (focal loss con γ = 2) y `does-ii-iii-raw-s0` (experimentos II y III: un entrenamiento sobre imágenes `raw`, evaluado en `raw` y en recortes). La primera vez se cortaron porque se cayó la máquina labo-s004-05. Se relanzaron en labo-s004-21, pero el aula quedó reservada hasta las 16:00, así que su estado se revisa después de esa hora.
