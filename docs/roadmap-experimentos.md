@@ -1,6 +1,6 @@
 # Roadmap de experimentos
 
-**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** el [Experimento I](resultados/experimento-i.md) tiene resultados verificados. La reproducción II–V sigue pendiente. La [receta de ConvNeXt Tiny](convnext-tiny.md) está preparada como variante sobre recortes.
+**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** el [Experimento I](resultados/experimento-i.md) tiene resultados verificados. La reproducción II–V sigue pendiente. La [campaña verificada del slot 2](resultados/does-lab-20261211-215313/README.md) completó ConvNeXt Tiny y ResNet18 con fine-tuning.
 
 ## Preguntas, en orden
 
@@ -46,7 +46,7 @@ El inventario del repositorio confirma resultados y mapas para el Experimento I.
 | II y III | Entrenar una sola PreActResNet18 con imágenes `raw` y pesos por clase. Ya existe el manifiesto `raw`. Falta adaptar el flujo para evaluar ese mismo checkpoint sobre el test de recortes (II) y el test `raw` (III) y registrar cada unidad. |
 | IV | Entrenar PreActResNet18 por recorte sin pesos por clase. Es el control directo del Experimento I. |
 | V | Entrenar ResNet50 con pesos iniciales de ImageNet por recorte y sin pesos por clase. |
-| Variantes por recorte | ConvNeXt Tiny, focal loss, aumentación dirigida a E40 y E5H, la misma aumentación con sobremuestreo, y las corridas de CNN de texturas y ResNet18 con transferencia que se elijan para la matriz del TP. |
+| Variantes por recorte | Focal loss y otras variantes que se elijan para la matriz del TP. Los resultados de otras tandas aún deben conciliarse con el registro de esta rama. |
 
 La predicción por foto, calibración y abstención, y SteelDS siguen como etapas posteriores. Las corridas o análisis hechos fuera del repositorio pueden incorporarse al inventario cuando se publiquen sus artefactos.
 
