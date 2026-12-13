@@ -63,3 +63,44 @@ Se combinan los recortes de cada foto del test (88 fotos) con `python -m scrap_q
 | V · ResNet50 ImageNet | 81,82 % | 83,24 % | 82,95 % |
 
 Con 88 fotos, cada foto vale 1,1 puntos: las diferencias entre IV, ResNet18 y V son de 3 o 4 fotos. No es comparable con el experimento III del artículo (otro modelo, entrenado en `raw`, 176 imágenes).
+
+## Focal loss y experimentos II y III (12/12)
+
+| Corrida | Accuracy test | Macro F1 | Paper |
+|---|---:|---:|---:|
+| I + focal loss (γ=2) | 67,88 % | 65,26 % | — |
+| II (entrena con imágenes completas, evalúa en recortes) | 35,40 % | — | 28,93 % |
+| III (entrena y evalúa con imágenes completas, n=176) | 71,59 % | — | 43,18 % |
+
+La focal loss no mejora al experimento I (68,22 %).
+
+## Tanda final (12 y 13/12) · test oficial de recortes (8.131)
+
+Receta común: 50 épocas, batch 32, 256 px, Adam 1e-3, se elige la mejor época por accuracy de validación. Semilla 0 salvo que se indique otra.
+
+| Corrida | Qué cambia | Accuracy | Macro F1 | Acc. balanceada |
+|---|---|---:|---:|---:|
+| `does-texture-cnn-s0` | CNN propia clásica (391k parámetros), receta de I | 72,80 % | 70,40 % | 70,17 % |
+| `does-mini-convnext-s0` | CNN propia tipo ConvNeXt (2,2M parámetros) | 57,55 % | 54,38 % | 53,50 % |
+| `does-resnet18-scratch-s0` | ResNet18 desde cero | 71,26 % | 68,71 % | 68,57 % |
+| `does-resnet18-frozen-s0` | ResNet18 ImageNet, red base congelada | 76,89 % | 73,26 % | 74,93 % |
+| `does-convnext-tiny-frozen-s0` | ConvNeXt-T ImageNet, red base congelada | 86,53 % | 87,46 % | 87,03 % |
+| `does-convnext-tiny-ft-noweights-s0` | ConvNeXt-T ft sin pesos por clase | 86,32 % | 86,56 % | 85,40 % |
+| `does-convnext-tiny-ft-aug-s0` | ConvNeXt-T ft + espejos y giros 90° | 84,55 % | 86,30 % | 85,13 % |
+| `does-convnext-tiny-ft-s1` | ConvNeXt-T ft, **semilla 1** | 85,82 % | 84,83 % | 83,46 % |
+| `does-aug-s0` | I + espejos y giros en todas las clases | 67,31 % | 65,87 % | 64,30 % |
+| `does-sqrt-s0` | I con muestreo raíz en vez de pesos | 70,05 % | 67,98 % | 67,84 % |
+| `does-i-augrare-s0` | I + aumentación solo en E40 y E5H | 65,67 % | 61,59 % | 62,28 % |
+| `does-i-augrare-sqrt-s0` | I + aumentación en raras + muestreo raíz | 69,92 % | 67,46 % | 66,94 % |
+
+Referencias de las corridas del 11/12: I 68,22 %, ResNet18 ImageNet ft 77,75 %, ConvNeXt-T ImageNet ft (semilla 0) 88,43 %.
+
+### Lectura
+
+- **Variación entre semillas:** el mismo ConvNeXt-T ft dio 88,43 % (s0) y 85,82 % (s1), 2,6 puntos de diferencia. Con una sola semilla por configuración, las diferencias de 1 a 3 puntos no son concluyentes.
+- **Lo que sí es claro:** el preentrenamiento en ImageNet aporta entre 15 y 20 puntos. ConvNeXt con la red base congelada (86,5 %) ya queda dentro del rango del ajuste fino completo.
+- **CNN propias:** la CNN clásica chica (72,8 %) queda por encima del PreActResNet18 del experimento I (68,2 %). La mini ConvNeXt desde cero rinde mal (57,6 %).
+- **Desbalance:** ninguna variante (aumentación, muestreo raíz, focal, aumentación en clases raras) mejora de forma clara al experimento I. Las diferencias quedan dentro del ruido de semilla.
+- La validación (93–99 %) sigue muy por encima del test, como en las corridas anteriores.
+
+Los pesos (`best.pt`) y las predicciones completas no están en Git.
