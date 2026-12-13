@@ -1,14 +1,12 @@
 # Repo inicial Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
-
 **Goal:** Crear un repositorio local usable por cuatro frentes con un protocolo reproducible para recortes y pilas.
 
 **Architecture:** Un paquete Python pequeño contiene métricas compartidas. README y documentos fijan el contrato de datos y experimentos; configuraciones separadas representan las tres tareas.
 
 **Tech Stack:** Git, Python 3.10+, pytest, Markdown.
 
-**Spec:** `docs/superpowers/specs/2026-11-27-scrap-quality-design.md`
+**Spec:** [Diseño de scrap-quality](../specs/2026-11-27-scrap-quality-design.md)
 
 ## Global Constraints
 
