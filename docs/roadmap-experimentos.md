@@ -1,6 +1,6 @@
 # Roadmap de experimentos
 
-**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** el [Experimento I](resultados/experimento-i.md) tiene resultados verificados. La reproducción II–V sigue pendiente. La [campaña verificada del slot 2](resultados/does-lab-20261211-215313/README.md) completó ConvNeXt Tiny y ResNet18 con fine-tuning.
+El [informe de DOES](informe-does.md) recoge la reimplementación de I–V, las comparaciones sobre el test oficial de recortes y la evaluación por foto. La detección de cobre con SteelDS es una línea experimental independiente.
 
 ## Preguntas, en orden
 
@@ -37,18 +37,16 @@ El artículo dice que conservó el mejor checkpoint, pero no especifica todo el 
 | 5. Incertidumbre y errores | Calibrar y fijar abstención en validación; revisar errores y mapas explicativos en ejemplos predefinidos. | Cobertura–desempeño, abstención por clase y catálogo de errores. Los mapas son descriptivos. |
 | 6. SteelDS | Auditar anotaciones y separar secuencias antes de extraer fotogramas; entrenar una referencia de detección o segmentación de cobre visible. | Métricas propias de detección/segmentación, incluidos falsos negativos; análisis separado de DOES. |
 
-## Corridas pendientes
+## Estado de ejecución
 
-El inventario del repositorio confirma resultados y mapas para el Experimento I. Para los siguientes experimentos aún faltan resultados verificables:
-
-| Trabajo | Qué falta |
+| Trabajo | Evidencia |
 | --- | --- |
-| II y III | Entrenar una sola PreActResNet18 con imágenes `raw` y pesos por clase. Ya existe el manifiesto `raw`. Falta adaptar el flujo para evaluar ese mismo checkpoint sobre el test de recortes (II) y el test `raw` (III) y registrar cada unidad. |
-| IV | Entrenar PreActResNet18 por recorte sin pesos por clase. Es el control directo del Experimento I. |
-| V | Entrenar ResNet50 con pesos iniciales de ImageNet por recorte y sin pesos por clase. |
-| Variantes por recorte | Focal loss y otras variantes que se elijan para la matriz del TP. Los resultados de otras tandas aún deben conciliarse con el registro de esta rama. |
+| I–V y focal loss | [Registro de corridas](resultados/registro-informe-does.md) y [verificación de los archivos de II–V y focal](resultados/verificacion-corridas-federico.json) |
+| Variantes por recorte | [Métricas y comparación pareada](resultados/comparacion-pareada-informe.md), con controles de aumentación y desbalance en el registro |
+| Agregación por foto | [Evaluación en las mismas 88 capturas](resultados/evaluacion-por-foto-informe.md) |
+| Interpretación y costo | [Grad-CAM y LayerCAM](resultados/comparacion-cam-informe.md), [proyecciones de embeddings](resultados/proyecciones-representaciones-informe.png) y [mediciones de latencia](resultados/latencia-informe.json) |
 
-La predicción por foto, calibración y abstención, y SteelDS siguen como etapas posteriores. Las corridas o análisis hechos fuera del repositorio pueden incorporarse al inventario cuando se publiquen sus artefactos.
+Quedan como extensiones la comparación de un modelo entrenado sobre fotos completas con la agregación, la calibración y abstención, y SteelDS.
 
 ## Reglas de comparación
 

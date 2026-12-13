@@ -1,0 +1,122 @@
+{
+  "does-ii-iii-raw-s0": {
+    "campaign": "does-faltantes",
+    "source_snapshot": "98f947c4c71bbe77b1c44f038c38a30a185895de",
+    "training_commit": "be9a43861f10d23e3a14d585be0ed65be94cff96",
+    "best_epoch": 49,
+    "sha256": {
+      "predictions.csv": "bed72704156400a66688a35562f449905441ae7c368738be2812d2e809f806a5",
+      "best.pt": "ba5790a9576f74e0152d3ec0a9b6a57c18dcbb68fca1470b7b2fff2dc442e9c9"
+    },
+    "splits": {
+      "val": {
+        "n": 312,
+        "accuracy": 0.8782051282051282,
+        "macro_f1_present": 0.8413056919152944,
+        "balanced_accuracy": 0.8179864253393665,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.00024240725517271633
+      },
+      "test": {
+        "n": 176,
+        "accuracy": 0.7159090909090909,
+        "macro_f1_present": 0.643243725819027,
+        "balanced_accuracy": 0.6264105777263672,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.00030573798179628353
+      },
+      "test_tiles": {
+        "n": 8131,
+        "accuracy": 0.35395400319763864,
+        "macro_f1_present": 0.2900607853424591,
+        "balanced_accuracy": 0.30692617897420177,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.0003563705253600835
+      }
+    }
+  },
+  "does-focal-g2-s0": {
+    "campaign": "does-faltantes",
+    "source_snapshot": "98f947c4c71bbe77b1c44f038c38a30a185895de",
+    "training_commit": "be9a43861f10d23e3a14d585be0ed65be94cff96",
+    "best_epoch": 43,
+    "sha256": {
+      "predictions.csv": "78ae19e60216403fed74b4f0fd684ca8e05ad099f21c698e2b0c96c899389ad3",
+      "best.pt": "8ce35048d04040c4cff86d61284038baf6b5a4ae436de8bc14cd37e63e54228b"
+    },
+    "splits": {
+      "val": {
+        "n": 12702,
+        "accuracy": 0.9504015115729806,
+        "macro_f1_present": 0.9285591059676095,
+        "balanced_accuracy": 0.9265886005409236,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.0001506553840636693
+      },
+      "test": {
+        "n": 8131,
+        "accuracy": 0.6787603000860902,
+        "macro_f1_present": 0.6525538823023223,
+        "balanced_accuracy": 0.6472804179834949,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.00010919767379763412
+      }
+    }
+  },
+  "does-iv-s0": {
+    "campaign": "does-lab-20261212-005237",
+    "source_snapshot": "98f947c4c71bbe77b1c44f038c38a30a185895de",
+    "training_commit": "be9a43861f10d23e3a14d585be0ed65be94cff96",
+    "best_epoch": 45,
+    "sha256": {
+      "predictions.csv": "9f422313597a18ad57cc97262b146768e7be222f7a6253c516cc67d7fe77f2d2",
+      "best.pt": "0810237414078dffd481d4fb5a46639677594a12967addab901cc27c8ead8e4a"
+    },
+    "splits": {
+      "val": {
+        "n": 12702,
+        "accuracy": 0.9579593764761455,
+        "macro_f1_present": 0.9384611802136277,
+        "balanced_accuracy": 0.9412781530125552,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 4.478085025330076e-06
+      },
+      "test": {
+        "n": 8131,
+        "accuracy": 0.728815643832247,
+        "macro_f1_present": 0.7180125605502437,
+        "balanced_accuracy": 0.7048506722102021,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.00015246746063235506
+      }
+    }
+  },
+  "does-v-resnet50-s0": {
+    "campaign": "does-lab-20261212-005237",
+    "source_snapshot": "98f947c4c71bbe77b1c44f038c38a30a185895de",
+    "training_commit": "be9a43861f10d23e3a14d585be0ed65be94cff96",
+    "best_epoch": 42,
+    "sha256": {
+      "predictions.csv": "8b7cf5361ba342599a5d2e4dcc0e599314ad44ffac7b0253bb83aea2d32b9db4",
+      "best.pt": "fd202dcd0e614c718b088c23707b47f7c5d935129fd5ecc6f028eb7649506a01"
+    },
+    "splits": {
+      "val": {
+        "n": 12702,
+        "accuracy": 0.9750433002676744,
+        "macro_f1_present": 0.9576277674691295,
+        "balanced_accuracy": 0.9584281645394948,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 8.339429855341862e-05
+      },
+      "test": {
+        "n": 8131,
+        "accuracy": 0.7514450867052023,
+        "macro_f1_present": 0.7451603501102886,
+        "balanced_accuracy": 0.7326364969515734,
+        "checkpoint_examples": 16,
+        "max_probability_delta_cpu": 0.003198869571685803
+      }
+    }
+  }
+}

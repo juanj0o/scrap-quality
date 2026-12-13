@@ -2,7 +2,7 @@
 
 Proyecto de Visión Artificial sobre clasificación de grados de chatarra en DOES. **Primero reproducimos los experimentos I–V del artículo de DOES; después intentamos mejorar sus resultados.** A continuación evaluamos la predicción por foto completa de la pila como una unidad distinta. Una línea independiente explora detección de cobre con SteelDS.
 
-**Estado:** la reimplementación del [Experimento I](docs/resultados/experimento-i.md) obtuvo **68,22 % de accuracy** por recorte en el test oficial. La Tabla 6 del artículo informa **68,09 %**. La ficha de reproducción y el [roadmap](docs/roadmap-experimentos.md) documentan las condiciones y los experimentos pendientes.
+El [informe de DOES](docs/informe-does.md) reúne los resultados verificados de I–V y la comparación de cuatro modelos por recorte y por foto. ConvNeXt Tiny obtuvo **88,18 % de accuracy** en 8.131 recortes y acertó **87 de 88 fotos** con ambos métodos de agregación. El [registro de corridas](docs/resultados/registro-informe-does.md) documenta el origen de cada resultado.
 
 ## Fuentes
 
@@ -35,6 +35,7 @@ src/scrap_quality/         Código que usa todo el grupo
 experiments/<run_id>/      Una carpeta por corrida (Git la ignora): config, curvas, métricas, predicciones, pesos
 notebooks/                 Notebook principal de resultados para el informe
 docs/                      Protocolo, decisiones y guías
+  informe-does.md         Informe de resultados y figuras
   como-entrenar.md         Guía para correr experimentos
   ficha-reproduccion.md    Qué dice y qué no dice el artículo sobre los experimentos I-V
   auditoria-does.md        Resultado de la auditoría del ZIP
@@ -54,7 +55,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest -q
 ```
 
-Para entrenar y evaluar modelos, seguir [docs/como-entrenar.md](docs/como-entrenar.md). Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones de uso de cada versión. No subir imágenes, recortes, videos, pesos, caches ni secretos a Git. Registrar checksums y versión de descarga en cada corrida. El repo todavía no incluye un descargador ni un parser: hay que inspeccionar el archivo real antes de escribirlos.
+Para entrenar y evaluar modelos, seguir [docs/como-entrenar.md](docs/como-entrenar.md). Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones de uso de cada versión. No subir archivos del dataset, pesos, caches ni secretos a Git. Registrar checksums y versión de descarga en cada corrida. El repo todavía no incluye un descargador ni un parser: hay que inspeccionar el archivo real antes de escribirlos.
 
 ## Protocolo de datos y evaluación
 
@@ -88,5 +89,5 @@ Crear `experiments/<run_id>/` con `config.yaml`, `metrics.json`, `predictions.cs
 
 ## Qué sigue
 
-La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). El [paso a paso de la etapa 0](docs/roadmap-etapa-0.md) cubre la ficha de reproducción y la auditoría de DOES; después se reimplementan I–V. Solo entonces se evalúan mejoras por recorte y la extensión por foto. El plan de la fase inicial del repo está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
+El [roadmap de experimentos](docs/roadmap-experimentos.md) conserva la secuencia y los criterios de salida, incluido el estado de las extensiones. El [paso a paso de la etapa 0](docs/roadmap-etapa-0.md) documenta cómo repetir la auditoría de DOES.
 
