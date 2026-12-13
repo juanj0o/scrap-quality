@@ -1,10 +1,10 @@
-# Runbook de DOES para el agente que toma el relevo
+# Guía de ejecución de DOES en dos slots
 
-El compañero trae el ZIP oficial de DOES v1.0 y activa la VPN institucional. El agente realiza el resto desde el equipo del compañero. Debe usar **la cuenta institucional, el scratch y los slots del compañero**. Los slots son asignaciones por conexión. Los hostnames que obtuvo Juanjo son evidencia de su sesión y pueden cambiar para otra cuenta.
+Quien tome el relevo debe tener el ZIP oficial de DOES v1.0 y activar la VPN institucional. Hacé la preparación desde su equipo y usá **su cuenta institucional, su scratch y sus slots**. Los slots son asignaciones por conexión. Los hostnames que obtuvo Juanjo son evidencia de su sesión y pueden cambiar para otra cuenta.
 
 ## 1. Preparar el equipo local y la primera conexión
 
-Trabajá en un checkout limpio de la rama de este PR. Usá Python local 3.12 o superior, Git y OpenSSH. En Mac, mantené el equipo enchufado, con la tapa abierta y `caffeinate` activo mientras se transfieren datos y se supervisan las colas. En Linux con systemd, usá `systemd-inhibit --what=sleep --mode=block` en su lugar. No instales Codex ni configures sesiones del agente en el laboratorio.
+Trabajá en un checkout limpio de la rama de este PR. Usá Python local 3.12 o superior, Git y OpenSSH. En Mac, mantené el equipo enchufado, con la tapa abierta y `caffeinate` activo mientras se transfieren datos y se supervisan las colas. En Linux con systemd, usá `systemd-inhibit --what=sleep --mode=block` en su lugar. Mantené la administración de la campaña en el equipo local y ejecutá los comandos remotos mediante SSH.
 
 1. Leé el [manual de acceso](https://it-ing-udesa.github.io/02-acceso.html) y el [SLA](https://it-ing-udesa.github.io/07-acuerdo-de-nivel-de-servicio.html). Verificá que la VPN esté conectada. Si el servidor indica una reserva, respetá la reapertura que anuncia.
 2. Determiná el usuario SSH institucional del compañero y configurá este bloque en su `~/.ssh/config`. Conservá cualquier configuración previa y completá el marcador con **su usuario**, jamás con el del autor del PR.
@@ -23,7 +23,7 @@ Trabajá en un checkout limpio de la rama de este PR. Usá Python local 3.12 o s
    ssh -o SetEnv=LAB_SLOT=1 labo 'hostname'
    ```
 
-   El titular ingresa personalmente su autenticación si hace falta. Verificá una huella nueva con la universidad antes de aceptarla. Para habilitar automatización, usá una clave existente autorizada o generá una Ed25519 dedicada con `ssh-keygen` y registrá **solo la clave pública** por el procedimiento que acepte el laboratorio. Si se admite `ssh-copy-id`, ejecutalo con el alias y la ruta de esa clave pública. Cargá la clave en el agente SSH local si tiene frase de paso. No copies claves privadas ni configures contraseñas en scripts. Si el ingreso inicial o el registro de la clave necesita intervención, ese paso corresponde al titular.
+   El titular ingresa personalmente su autenticación si hace falta. Verificá una huella nueva con la universidad antes de aceptarla. Para habilitar automatización, usá una clave existente autorizada o generá una Ed25519 dedicada con `ssh-keygen` y registrá **solo la clave pública** por el procedimiento que acepte el laboratorio. Si se admite `ssh-copy-id`, ejecutalo con el alias y la ruta de esa clave pública. Si la clave tiene frase de paso, cargala localmente con `ssh-add`. No copies claves privadas ni configures contraseñas en scripts. Si el ingreso inicial o el registro de la clave necesita intervención, ese paso corresponde al titular.
 4. Probá ambos slots **uno después del otro**:
 
    ```bash
@@ -74,7 +74,7 @@ Usá **Linux x86-64, CPython 3.12, PyTorch 2.15.0+cu132, Torchvision 0.29.2+cu13
    for name in convnext_tiny-983f1562.pth resnet18-f37072fd.pth resnet50-11ad3fa6.pth; do curl -fL "https://download.pytorch.org/models/$name" -o ".lab-assets/weights/$name" || break; done
    ```
 
-3. Desde el **equipo local**, para cada slot por separado, copiá las ruedas con una sola conexión `rsync` y después instalalas en **su scratch remoto**. Ejemplo para slot 2, repetí con `slot=1` para el otro. Hacé estas transferencias manuales antes de arrancar los monitores o coordiná la exclusión de conexiones con el agente.
+3. Desde el **equipo local**, para cada slot por separado, copiá las ruedas con una sola conexión `rsync` y después instalalas en **su scratch remoto**. Ejemplo para slot 2, repetí con `slot=1` para el otro. Hacé estas transferencias antes de arrancar los monitores o asegurate de que no coincidan con sus conexiones.
 
    ```bash
    slot=2
