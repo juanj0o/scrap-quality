@@ -88,5 +88,5 @@ Crear `experiments/<run_id>/` con `config.yaml`, `metrics.json`, `predictions.cs
 
 ## Qué sigue
 
-La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). El [paso a paso de la etapa 0](docs/roadmap-etapa-0.md) cubre la ficha de reproducción y la auditoría de DOES; después se reimplementan I–V. Solo entonces se evalúan mejoras por recorte y la extensión por foto. El plan de la fase inicial del repo está en [docs/superpowers/plans/2026-11-27-repo-inicial.md](docs/superpowers/plans/2026-11-27-repo-inicial.md).
+La secuencia de investigación y sus criterios de salida están en el [roadmap de experimentos](docs/roadmap-experimentos.md). El [paso a paso de la etapa 0](docs/roadmap-etapa-0.md) cubre la ficha de reproducción y la auditoría de DOES; después se reimplementan I–V. Solo entonces se evalúan mejoras por recorte y la extensión por foto. El plan de la fase inicial del repo está en [docs/plans/2026-11-27-repo-inicial.md](docs/plans/2026-11-27-repo-inicial.md).
 
