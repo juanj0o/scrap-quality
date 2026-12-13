@@ -38,7 +38,9 @@ def hash_file(path, algorithm):
 
 # pesos de ImageNet que necesita cada slot en cada tanda
 WEIGHTS = {"noche-1112": {1: ["resnet50-11ad3fa6.pth"], 2: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"]},
-           "final": {1: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"], 2: ["convnext_tiny-983f1562.pth"]}}
+           "final": {1: ["convnext_tiny-983f1562.pth", "resnet18-f37072fd.pth"], 2: ["convnext_tiny-983f1562.pth"]},
+           # el slot 1 entrena desde cero; se copia un archivo igual para no dejar la transferencia vacía
+           "semillas": {1: ["resnet18-f37072fd.pth"], 2: ["convnext_tiny-983f1562.pth"]}}
 
 
 def prepare(slot, scratch, bundle, campaign, weights, queue="noche-1112"):
@@ -101,7 +103,8 @@ def main():
     parser.add_argument("--python", help="intérprete CUDA preparado en el slot indicado")
     parser.add_argument("--detach", action="store_true", help="dejar la cola en tmux sin conexión local")
     parser.add_argument("--queue", choices=sorted(WEIGHTS), default="noche-1112",
-                        help="tanda de corridas: noche-1112 (la del 11/12) o final (CNN propias, modos y desbalance)")
+                        help="tanda de corridas: noche-1112 (la del 11/12), final (CNN propias, modos y desbalance) "
+                             "o semillas (semillas 1 y 2 de las comparaciones centrales)")
     args = parser.parse_args()
     deadline = int(datetime.strptime(args.until, "%Y-%m-%d %H:%M")
                    .replace(tzinfo=ZoneInfo("America/Argentina/Buenos_Aires")).timestamp()) - 900

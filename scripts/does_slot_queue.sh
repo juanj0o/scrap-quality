@@ -3,7 +3,7 @@
 set -euo pipefail
 
 if [ "$#" -lt 5 ] || [ "$#" -gt 7 ]; then
-  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH [supervised|detached] [noche-1112|final]" >&2
+  echo "Uso: does_slot_queue.sh SLOT SALIDA ZIP PYTHON DEADLINE_EPOCH [supervised|detached] [noche-1112|final|semillas]" >&2
   exit 2
 fi
 slot=$1
@@ -14,7 +14,7 @@ deadline=$5
 mode=${6:-supervised}
 queue=${7:-noche-1112}
 case "$mode" in supervised|detached) ;; *) exit 2 ;; esac
-case "$queue" in noche-1112|final) ;; *) exit 2 ;; esac
+case "$queue" in noche-1112|final|semillas) ;; *) exit 2 ;; esac
 export PYTHONPATH=src PYTHONUNBUFFERED=1 OMP_NUM_THREADS=2
 export TORCH_HOME="$HOME/scratch/work/cache/torch"
 mkdir -p "$out"
@@ -120,6 +120,22 @@ case "$queue:$slot" in
     run does-convnext-tiny-ft-aug-s0 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5 \
       --augment flip_rot90
     run does-convnext-tiny-ft-s1 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5 --seed 1
+    ;;
+  # semillas 1 y 2 de las comparaciones centrales, con la receta exacta de la semilla 0
+  semillas:1)
+    run does-i-s1 75 --model preact_resnet18 --class-weights inverse --seed 1
+    run does-iv-s1 75 --model preact_resnet18 --class-weights none --seed 1
+    run does-texture-cnn-s1 80 --model texture_cnn --class-weights inverse --seed 1
+    run does-i-s2 75 --model preact_resnet18 --class-weights inverse --seed 2
+    run does-iv-s2 75 --model preact_resnet18 --class-weights none --seed 2
+    run does-texture-cnn-s2 80 --model texture_cnn --class-weights inverse --seed 2
+    ;;
+  semillas:2)
+    run does-convnext-tiny-ft-s2 250 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 5 --seed 2
+    run does-convnext-tiny-frozen-s1 100 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 50 \
+      --seed 1
+    run does-convnext-tiny-frozen-s2 100 --model convnext_tiny --pretrained --class-weights inverse --frozen-epochs 50 \
+      --seed 2
     ;;
   *) echo "Cola desconocida: $queue:$slot" >&2; exit 2 ;;
 esac

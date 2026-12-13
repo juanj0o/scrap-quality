@@ -180,7 +180,15 @@ python -m scrap_quality.tta experiments/<run_id>
 
 Evalúa el mismo `best.pt` en validación y test promediando las probabilidades de las 8 simetrías de cada recorte (giros de 90° con y sin espejo), sin volver a entrenar. En la misma pasada guarda la predicción sin TTA, así la comparación es exacta, y cuenta cuántos recortes pasan de error a acierto y al revés. Deja `experiments/<run_id>/tta/` con el formato de una corrida, así que `python -m scrap_quality.aggregate experiments/<run_id>/tta` da la predicción por foto con TTA. Como los modelos se entrenaron sin giros, la TTA puede empeorar: se adopta solo si mejora la validación, una regla fijada antes de mirar el test.
 
-## 8. Proyección de las características (PCA y t-SNE)
+## 8. Ensamble de semillas
+
+```bash
+python -m scrap_quality.ensemble experiments/ensemble-convnext-ft <corrida_s0> <corrida_s1> <corrida_s2>
+```
+
+Promedia las probabilidades de las corridas para cada recorte y predice la clase de mayor probabilidad. Solo usa los `predictions.csv`, sin GPU ni imágenes. En `metrics.json` deja las métricas del ensamble, la accuracy de cada corrida y su media ± desvío, que es lo que se informa como variación entre semillas. La salida tiene el formato de una corrida, así que `python -m scrap_quality.aggregate` funciona sobre ella.
+
+## 9. Proyección de las características (PCA y t-SNE)
 
 ```bash
 python -m scrap_quality.embeddings experiments/<run_id>
@@ -188,7 +196,7 @@ python -m scrap_quality.embeddings experiments/<run_id>
 
 Toma el vector que la red pasa a la capa de clasificación para hasta 400 recortes de test por clase (muestra fija), lo normaliza y lo proyecta con PCA y t-SNE (perplejidad 30). Deja `embeddings.png`, `embeddings.csv` y `embeddings_summary.json` con la pureza de vecinos por clase: la fracción de los 10 vecinos más cercanos de otras fotos que son de la misma clase. Los vecinos de la misma foto no cuentan, porque los recortes de una foto se parecen entre sí por la luz y la pila. En t-SNE no tienen significado ni las distancias entre grupos lejanos ni el tamaño de los grupos.
 
-## 9. Mapas de explicación (Grad-CAM / LayerCAM)
+## 10. Mapas de explicación (Grad-CAM / LayerCAM)
 
 ```bash
 python -m scrap_quality.explain experiments/exp-I-s0 --method gradcam --per-class 2
@@ -218,7 +226,7 @@ Toma los 6 pares real → predicha con más errores del test. En el experimento 
 
 Los mapas muestran qué zonas suben el puntaje de la clase predicha. Sirven para detectar atajos (fondo, contenedor, iluminación), pero no prueban causalidad.
 
-## 10. Sumar un modelo o una loss
+## 11. Sumar un modelo o una loss
 
 - **Modelo nuevo:** agregar una entrada en `MODELS` de `src/scrap_quality/models.py`. Recibe `(num_classes, pretrained)` y devuelve un `nn.Module` que da logits.
 - **Loss nueva** (focal, class-balanced): agregar una rama en `build_loss` de `src/scrap_quality/train.py` y usarla con `--loss`.

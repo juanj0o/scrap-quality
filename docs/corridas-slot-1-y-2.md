@@ -145,3 +145,16 @@ Usa los mismos pesos de la tanda anterior (ConvNeXt-Tiny y ResNet18). El preflig
 | 2 | `does-convnext-tiny-ft-s1` | ConvNeXt-Tiny ft con semilla 1, para medir la variación entre semillas | 3,4 h |
 
 Lanzando el sábado a la tarde, terminan el domingo de madrugada. Las que no entren antes de `--until` quedan pospuestas, sin cortarse a mitad.
+
+## 7. Tanda de semillas
+
+Con una sola semilla, diferencias de hasta unos 3 puntos no son concluyentes: el mismo ConvNeXt-Tiny con fine-tuning dio 88,43 % con semilla 0 y 85,82 % con semilla 1. Esta tanda repite con semillas 1 y 2 las configuraciones en las que se apoyan las conclusiones, con la receta exacta de la semilla 0. Se lanza con `--queue semillas`.
+
+| Slot | ID y orden | Para qué | Tiempo estimado |
+| --- | --- | --- | --- |
+| 1 | `does-i-s1`, `does-iv-s1`, `does-texture-cnn-s1` | Experimento I contra IV (pesos por clase) y CNN propia contra I | 3,1 h |
+| 1 | `does-i-s2`, `does-iv-s2`, `does-texture-cnn-s2` | Tercera semilla de las mismas | 3,1 h |
+| 2 | `does-convnext-tiny-ft-s2` | Tercera semilla del mejor modelo, para el ensamble | 3,4 h |
+| 2 | `does-convnext-tiny-frozen-s1`, `does-convnext-tiny-frozen-s2` | Congelada contra fine-tuning | 2,4 h |
+
+Al terminar, cada comparación tiene tres semillas y se informa media ± desvío. El modelo final es el ensamble de las tres semillas de ConvNeXt-Tiny con fine-tuning (`python -m scrap_quality.ensemble`), una regla fijada antes de ver sus resultados.
