@@ -104,3 +104,20 @@ Referencias de las corridas del 11/12: I 68,22 %, ResNet18 ImageNet ft 77,75 %, 
 - La validación (93–99 %) sigue muy por encima del test, como en las corridas anteriores.
 
 Los pesos (`best.pt`) y las predicciones completas no están en Git.
+
+## Modelo final: ensamble y TTA (14/12)
+
+Regla fijada antes de mirar el test: cada agregado se adopta solo si mejora la accuracy de validación. Ninguno vuelve a entrenar. Se calcularon en la Mac a partir de `best.pt` y `predictions.csv`.
+
+| Variante | Validación | Test (8.131 recortes) | ¿Se adopta? |
+|---|---:|---:|---|
+| ConvNeXt-T ft semilla 0 (`does-convnext-tiny-full-s0`) | 98,53 % | 88,43 % | referencia |
+| ConvNeXt-T ft semilla 1 (`does-convnext-tiny-ft-s1`) | 98,72 % | 85,82 % | — |
+| Media de las 2 semillas | 98,63 % ± 0,13 | 87,12 % ± 1,84 | — |
+| **Ensamble de las 2 semillas** (promedio de probabilidades) | **98,86 %** | **89,01 %** | **sí** |
+| Semilla 0 + TTA (8 simetrías) | 97,09 % | 88,29 % | no |
+
+- **Ensamble:** en validación supera a las dos semillas, así que se adopta. En test da 89,01 %.
+- **TTA:** en validación corrige 48 recortes y rompe 230, así que se descarta. En test corrige 244 y rompe 255. Los modelos se entrenaron sin giros.
+- **Por foto (88 fotos, promedio de probabilidades):** el ensamble da 93,18 % (accuracy balanceada 92,33 %), contra 96,59 % de la semilla 0 sola. Son 3 fotos de diferencia. Con 88 fotos no es una diferencia confiable. La decisión se tomó por recorte, que es la unidad de la regla.
+- El desvío entre semillas se estimó con solo 2 corridas.
