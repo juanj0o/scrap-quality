@@ -1,0 +1,399 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{caption}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\addto\captionsspanish{\renewcommand{\tablename}{Tabla}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.35em}
+\setlength{\columnsep}{0.6cm}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\setlength{\textfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{9pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.05}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dblfloatpagefraction}{0.85}
+
+% figura opcional: si el archivo todavía no existe, deja un recuadro con su nombre
+\newcommand{\figuraopcional}[2]{\IfFileExists{#2}{\includegraphics[width=#1]{#2}}{\fbox{\parbox{#1}{\centering\vspace{1.2cm}Falta #2\vspace{1.2cm}}}}}
+
+\begin{document}
+
+\begin{titlepage}
+    \hypersetup{pageanchor=false}
+    \centering
+    \vspace*{2cm}
+    \includegraphics[width=0.45\textwidth]{udesa-logo.jpg}\par
+    \vspace{1.2cm}
+    {\Large\bfseries I308 - Visión Artificial\par}
+    \vspace{1.2cm}
+    {\Large\bfseries Trabajo Práctico Final: Clasificación visual\\ de chatarra de acero\par}
+    \vspace{2cm}
+    {\large Justina Decunto, Federico Bignone, Julia Pantin,\\ Juan José Sánches\par}
+    \vspace{2.5cm}
+    {\large diciembre 2026\par}
+    \vspace{0.8cm}
+    {\large Ingeniería en Inteligencia Artificial\par}
+\end{titlepage}
+
+\twocolumn
+
+\textit{Resumen.} Clasificamos el tipo de chatarra de acero a partir de fotos de pilas, con el conjunto de datos DOES. Reproducimos los cinco experimentos del artículo que lo publica eligiendo el modelo con una validación separada por foto, y comparamos una CNN propia con redes preentrenadas en ImageNet, entrenadas desde cero, como extractores de características y con \textit{fine-tuning}, junto con cinco tratamientos del desbalance de clases. La mejor configuración es ConvNeXt-Tiny con \textit{fine-tuning}: el ensamble de dos semillas alcanza 89,01\% de exactitud en los 8.131 recortes de la prueba oficial, frente a 68,09\% del mejor resultado publicado. Ningún tratamiento del desbalance mejoró al entrenamiento sin tratamiento, y la caída entre validación y prueba muestra que la dificultad principal es el cambio en las condiciones de captura. Agregando los recortes de cada foto obtenemos su grado y un mapa de composición que funciona como segmentación gruesa: la mayoría de las fotos mal clasificadas son las menos homogéneas, pilas que el modelo reparte entre grados vecinos.
+
+% =========================================================
+\section{Introducción}
+% =========================================================
+
+Las acerías que producen acero en horno eléctrico usan chatarra como materia prima principal. La chatarra se compra y se carga separada por tipo según su origen (vieja, de demolición, o nueva, de recortes de producción), su espesor y su forma, siguiendo la especificación europea de chatarra de acero. El tipo que entra al horno condiciona la composición del acero y el precio de cada carga, y hoy esa clasificación la hace una persona mirando la pila en el patio. Un clasificador a partir de fotos permitiría controlar cada recepción de forma sistemática y documentada.
+
+El punto de partida es el artículo que publica el conjunto DOES \cite{does}. Su mejor resultado es una exactitud de 68,09\% en prueba, con una PreActResNet18 entrenada desde cero sobre recortes de las fotos y pesos por clase en el costo. El artículo no describe un conjunto de validación, así que esa cifra probablemente sea optimista.
+
+Planteamos el problema como clasificación y no como segmentación por tres razones. La decisión en planta es un grado por pila o por carga, que es también lo que etiqueta DOES: un grado por foto y ninguna máscara por píxel. Segmentar una pila está mal definido, porque las piezas se superponen y los grados vecinos (por ejemplo, chatarra vieja delgada y gruesa) no tienen un borde visible entre sí. Y la clasificación por recortes ya da información espacial: al ubicar cada recorte en su foto, sus predicciones forman un mapa de composición, una segmentación gruesa que muestra si la pila está mezclada.
+
+Nuestros aportes son: recuperar de qué foto sale cada recorte, que el conjunto no informa, para validar por foto sin fuga detectable; reproducir los cinco experimentos del artículo con esa validación; comparar una CNN propia con redes preentrenadas, incluida una arquitectura moderna, en las tres formas de entrenamiento (ResNet18) y en dos (ConvNeXt-Tiny); comparar cinco tratamientos del desbalance y medir con varias semillas cuánto de esas diferencias es ruido; decidir el grado de la foto completa con un mapa de composición; e interpretar el mejor modelo con Grad-CAM, LayerCAM y proyecciones de sus características.
+
+% =========================================================
+\section{Conjunto de datos}
+% =========================================================
+
+\begin{table*}[t]
+\centering
+\small
+\begin{tabular}{llrrr}
+\toprule
+Clase & Descripción & Entrenamiento & Validación & Prueba \\
+\midrule
+E1   & Chatarra vieja delgada (espesor $<$ 6 mm)             & 16.011 & 2.225 & 1.628 \\
+E2   & Chatarra nueva gruesa (espesor $\geq$ 3 mm)           &  8.732 & 1.443 &   642 \\
+E3   & Chatarra vieja gruesa (espesor $\geq$ 6 mm)           & 18.748 & 2.506 & 1.833 \\
+E5H  & Virutas de acero al carbono                           &    748 &   108 &   717 \\
+E6   & Chatarra nueva delgada compactada o enfardada         &  8.195 &   646 & 1.069 \\
+E8   & Chatarra nueva delgada (espesor $<$ 3 mm)             & 34.044 & 5.452 &   927 \\
+E40  & Chatarra triturada                                    &    211 &   106 &   680 \\
+EHRB & Barras de construcción y perfiles                     &  4.181 &   216 &   635 \\
+BG   & Fondo, sin chatarra                                   &  1.951 &     -- &    -- \\
+\midrule
+Total &                                                      & 92.821 & 12.702 & 8.131 \\
+\bottomrule
+\end{tabular}
+\caption{Clases y cantidad de recortes por partición. La prueba es el conjunto oficial de DOES.}
+\label{tab:clases}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\figuraopcional{0.95\textwidth}{ejemplos_clases.jpg}
+\caption{Dos recortes de entrenamiento elegidos al azar por clase; BG son recortes de fondo, como el cielo. Los grados se distinguen por el espesor, el tamaño y la forma de las piezas más que por el color: el óxido y la iluminación varían dentro de cada clase.}
+\label{fig:ejemplos}
+\end{figure*}
+
+DOES \cite{does,doesdata} reúne fotos de celular de hasta 4624$\times$3468 píxeles y cuadros de video de dron (1920$\times$1080) tomados en los patios de chatarra de dos acerías alemanas y de sus proveedores, durante varios meses, en distintos momentos del día y con distinto clima. La prueba se tomó en otro momento que el entrenamiento. Cada foto se publica como dos imágenes de 256$\times$256 (las imágenes \textit{raw}) y como recortes de 720$\times$720 píxeles con solapamiento, también reescalados a 256$\times$256. Trabajamos con los recortes, la configuración del mejor resultado del artículo. La Tabla~\ref{tab:clases} describe las clases y la Figura~\ref{fig:ejemplos} muestra ejemplos.
+
+El problema central fue que el nombre de un recorte no indica de qué foto proviene. Ese vínculo hace falta porque los recortes de una foto se solapan, y repartirlos al azar entre entrenamiento y validación infla la métrica de validación, y porque la decisión sobre la foto completa requiere saber qué recortes la forman. Lo recuperamos con \textit{template matching}: cada recorte se reduce al tamaño que ocupa en una imagen \textit{raw} y se busca en ella con correlación cruzada normalizada, probando las tres escalas posibles y las cuatro rotaciones de 90°, porque parte de las fotos quedó girada entre una versión y otra. Aceptamos el vínculo si la correlación supera 0,85. Se vincularon todos los recortes de prueba, casi todos los de celular de entrenamiento y parte de los de dron, porque para muchos no existe la imagen \textit{raw}.
+
+Respetamos la prueba oficial, porque al tomarse en otro momento mide si el modelo generaliza a condiciones de captura nuevas. Para validación separamos el 15\% de las fotos de celular de cada clase del entrenamiento, con todos sus recortes; los cuadros de dron, los recortes sin vínculo y los de fondo quedan siempre en entrenamiento. Para descartar fuga por los 13.374 recortes sin vínculo, revisamos la foto con la que mejor coincide cada uno, aunque no llegue al umbral: ninguno coincide mejor con una foto de validación. El desbalance es más extremo contado en fotos que en recortes: E40 tiene tres fotos en todo el entrenamiento original y E5H ocho, mientras que en prueba cada una aporta unos 700 recortes de 7 fotos. En validación, E40 y E5H quedan con una foto cada una (dos y siete quedan para entrenar), así que el análisis por clase lo hacemos sobre la prueba.
+
+% =========================================================
+\section{Método}
+% =========================================================
+
+\subsection{Formalización}
+
+Cada dato es un recorte $x\in\mathbb{R}^{3\times256\times256}$ con etiqueta $y$ en las $C=9$ clases de la Tabla~\ref{tab:clases}. Una red con pesos $W$ da un vector de scores $s=f(x,W)$, y la softmax los convierte en probabilidades $P(Y=k\mid X=x)=e^{s_k}/\sum_{j=1}^{C}e^{s_j}$, con $s_k$ el score de la clase $k$. Para una foto $F$ con recortes $T(F)$, el grado se decide promediando las probabilidades de sus recortes,
+\begin{gather}
+    \bar{P}_k(F) = \frac{1}{|T(F)|}\sum_{x\in T(F)} P(Y=k \mid X=x),\\
+    \hat{y}(F) = \arg\max_k \bar{P}_k(F),
+\end{gather}
+y lo comparamos con el voto mayoritario de los recortes.
+
+\subsection{Arquitecturas}
+
+PreActResNet18 es una ResNet18 con la \textit{batch normalization} y la ReLU antes de cada convolución, de modo que el atajo de cada bloque residual es una identidad pura; es el modelo del artículo y nuestra línea de base. ResNet18 y ResNet50 son las redes residuales estándar; ResNet50 es más profunda y usa bloques con cuello de botella.
+
+La CNN propia es chica y sin atajos: cuatro bloques de convolución 3$\times$3, \textit{batch normalization}, ReLU y \textit{max pooling} de 2$\times$2, con 32, 64, 128 y 256 filtros, seguidos de un \textit{pooling} global promedio, \textit{dropout} de 0,3 y una capa lineal (391 mil parámetros). Su campo receptivo es de 46 píxeles: cada posición del último mapa ve un parche chico y el \textit{pooling} final promedia lo que encuentra en todo el recorte. La diseñamos así porque el grado es sobre todo una textura (espesor, forma y tamaño de las piezas) que se repite en el recorte.
+
+ConvNeXt-Tiny responde a si una arquitectura más moderna que las ResNet mejora el resultado. Es una red convolucional que incorpora decisiones de diseño de los \textit{transformers} de visión: una primera capa que divide la imagen en parches de 4$\times$4, convoluciones \textit{depthwise} de 7$\times$7 (un filtro por canal) seguidas de capas que expanden los canales cuatro veces y los vuelven a reducir, activación GELU, \textit{layer normalization} en lugar de \textit{batch normalization} y atajos residuales. Tiene 28 millones de parámetros.
+
+\subsection{Formas de entrenamiento}
+
+Los modelos desde cero se inicializan al azar. Los preentrenados parten de los pesos de ImageNet y se usan de dos formas. En la extracción de características, la red base queda congelada todo el entrenamiento, incluidas, en ResNet18, las estadísticas de la \textit{batch normalization}, y solo se entrena una capa lineal nueva. En el \textit{fine-tuning}, durante 5 épocas se entrena solo la capa nueva y después toda la red con un \textit{learning rate} diez veces menor; la primera etapa evita que los gradientes de una capa todavía aleatoria deformen los pesos preentrenados.
+
+La receta común es la del artículo: 50 épocas, minibatches de 32 recortes y Adam con \textit{learning rate} de $10^{-3}$ (el artículo no informa el optimizador). Las imágenes se normalizan con la media y el desvío por canal del entrenamiento en los modelos desde cero y con los de ImageNet en los preentrenados. La época que se conserva se elige por exactitud de validación, nunca con la prueba, y las comparaciones cambian, en lo posible, un único factor respecto de una configuración de referencia. Entrenamos en una GPU RTX 4090.
+
+\subsection{Tratamientos del desbalance}
+
+El costo de un minibatch de $N$ recortes promedia el costo $L_i$ de cada dato. Con $p_t$ la probabilidad que la red le da a la clase correcta, la entropía cruzada es $L_i=-\log p_t$. La entropía cruzada con pesos por clase, la del artículo, pondera el promedio según la clase:
+\begin{equation}
+    L = \frac{\sum_{i=1}^{N} w_{y_i} L_i}{\sum_{i=1}^{N} w_{y_i}},
+    \qquad
+    w_k \propto \frac{1}{n_k},
+\end{equation}
+con $n_k$ la cantidad de recortes de entrenamiento de la clase $k$; los pesos se normalizan para que su promedio sea 1, y van de 0,04 en E8 a 5,9 en E40. La \textit{focal loss} usa $L_i=-(1-p_t)^{\gamma}\log p_t$ con $\gamma=2$, que casi anula el aporte de los recortes ya bien clasificados ($p_t\to1$) y concentra el entrenamiento en los difíciles; la combinamos con los mismos pesos. También probamos aumentación con volteos y rotaciones de 90° en todas las clases (una pila vista desde arriba no tiene orientación), volteos, rotaciones y un recorte aleatorio reescalado (entre 60\% y 100\% del área) solo en E40 y E5H, y un muestreo que sortea cada recorte con probabilidad proporcional a $1/\sqrt{n_k}$, de modo que cada clase aparece en proporción a $\sqrt{n_k}$, un punto medio entre el orden natural y el balance total.
+
+\subsection{Métricas y modelo final}
+
+Reportamos la exactitud, la métrica del artículo, y por el desbalance el F1 macro y la exactitud balanceada (promedio de los \textit{recall} por clase), sobre las clases presentes, porque la prueba no tiene fondo. La latencia es el tiempo de inferencia por imagen en la RTX 4090 con batch de 1, promediado sobre 30 pasadas. Como el resultado de una corrida depende de la semilla aleatoria, repetimos con dos o tres semillas las comparaciones centrales. Para el modelo final evaluamos dos agregados sin reentrenar: el ensamble de semillas, que promedia sus probabilidades, y el promedio sobre las 8 simetrías de cada recorte (\textit{test-time augmentation}). Antes de mirar la prueba fijamos la regla de adoptar cada uno solo si mejora la exactitud de validación.
+
+\subsection{Interpretación}
+
+Para ver en qué zonas se apoya el modelo usamos Grad-CAM. Sea $s_c$ el score de la clase $c$ y $A^k$ el mapa de activación del canal $k$ en la última etapa convolucional, con $A^k_{uv}$ su valor en la posición $(u,v)$. Cada canal se pondera con el promedio espacial de su gradiente:
+\begin{gather}
+    \alpha_k = \frac{1}{Z}\sum_{u,v}\frac{\partial s_c}{\partial A^k_{uv}},\\
+    M_{\text{Grad-CAM}} = \operatorname{ReLU}\Big(\sum_k \alpha_k A^k\Big),
+\end{gather}
+con $Z$ la cantidad de posiciones; la ReLU conserva las zonas que aumentan el score. LayerCAM pondera cada posición con la parte positiva de su gradiente, $M_{\text{LayerCAM}}=\operatorname{ReLU}\big(\sum_k \operatorname{ReLU}(\partial s_c/\partial A^k)\odot A^k\big)$, con $\odot$ el producto elemento a elemento, y da mapas con más detalle. Los ejemplos se eligen con una regla fija antes de mirar los mapas: por clase, el acierto y el error de mayor confianza, y en los pares de clases más confundidos, el error de mayor confianza con los mapas de la clase predicha y de la real.
+
+Proyectamos a dos dimensiones con t-SNE el vector que la red pasa a la capa de clasificación, normalizado a norma 1, para hasta 400 recortes de prueba por clase. Como t-SNE no conserva distancias globales, lo acompañamos con la pureza de vecinos: la fracción de los 10 vecinos más cercanos de cada recorte que son de su misma clase, sin contar los de su misma foto, que se parecen entre sí por la luz y la pila. Por último, ubicamos cada recorte de prueba en su foto con el mismo \textit{template matching} (correlación mediana de 0,98) y pintamos cada zona con la clase predicha; la homogeneidad de una foto es la fracción de sus recortes que predicen la clase dominante.
+
+% =========================================================
+\section{Resultados}
+% =========================================================
+
+\subsection{Reproducción del artículo}
+
+La Tabla~\ref{tab:repro} compara los cinco experimentos del artículo con nuestra reimplementación. El experimento I coincide (68,22\% contra 68,09\%). Los demás dan igual o mejor que lo publicado, sobre todo los que el artículo informa con resultados bajos. No podemos atribuir esas diferencias con certeza, porque el artículo no informa el optimizador ni cómo elige la época; nuestra elección por validación y la partición por foto son las candidatas más probables.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrr}
+\toprule
+Exp. & Cambio respecto de I & Art. & Nuestro \\
+\midrule
+I   & -- & 68,09 & 68,22 \\
+II  & Entrena con \textit{raw}, prueba en recortes & 28,93 & 35,40 \\
+III & Modelo de II, prueba en \textit{raw} & 43,18 & 71,59 \\
+IV  & Sin pesos por clase & 64,57 & 72,88 \\
+V   & ResNet50 de ImageNet, sin pesos & 59,20 & 75,14 \\
+\bottomrule
+\end{tabular}
+\caption{Reproducción del artículo: exactitud en prueba (\%). I es PreActResNet18 desde cero con pesos por clase, sobre recortes. III se evalúa en las 176 imágenes \textit{raw} de prueba.}
+\label{tab:repro}
+\end{table}
+
+\subsection{Arquitecturas y formas de entrenamiento}
+
+\begin{table*}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{llrrrrrrr}
+\toprule
+Modelo & Entrenamiento & Parámetros & Latencia & Entren. & Valid. & Prueba & F1 macro & \textit{Recall} E40 \\
+\midrule
+PreActResNet18 (I) & Desde cero & 11,2 M & 0,48 ms & 99,00 & 94,80 & 68,22 & 65,52 & 22,35 \\
+CNN propia & Desde cero & 0,39 M & 0,15 ms & 98,51 & 95,02 & 72,80 & 70,40 & 27,65 \\
+ResNet18 & Desde cero & 11,2 M & 0,53 ms & 99,63 & 95,54 & 71,26 & 68,71 & 21,32 \\
+ResNet18 & Extracción de caract. & 11,2 M & 0,52 ms & 94,62 & 92,20 & 76,89 & 73,26 & 13,24 \\
+ResNet18 & \textit{Fine-tuning} & 11,2 M & 0,52 ms & 99,35 & 97,65 & 77,75 & 76,31 & 36,18 \\
+ResNet50 (V) & \textit{Fine-tuning} & 23,5 M & 1,24 ms & 99,83 & 97,50 & 75,14 & 74,52 & 35,29 \\
+ConvNeXt-Tiny & Extracción de caract. & 27,8 M & 1,38 ms & 98,87 & 96,55 & 86,53 & 87,46 & 83,38 \\
+ConvNeXt-Tiny & \textit{Fine-tuning} & 27,8 M & 1,37 ms & 99,88 & 98,54 & 88,43 & 89,03 & 75,59 \\
+\bottomrule
+\end{tabular}
+\caption{Variantes de modelo (semilla 0): exactitud en entrenamiento, validación y prueba (\%) en la época elegida, F1 macro y \textit{recall} de E40 en prueba (\%). Latencia por imagen con batch 1 en una RTX 4090. Todas usan pesos por clase salvo ResNet50, que es el experimento V (sin pesos y sin etapa congelada).}
+\label{tab:variantes}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{curvas.pdf}
+\caption{Exactitud y costo por época en entrenamiento (línea continua) y validación (línea discontinua), por forma de entrenamiento. El costo es la entropía cruzada con pesos por clase.}
+\label{fig:curvas}
+\end{figure*}
+
+La Tabla~\ref{tab:variantes} compara ocho variantes y la Figura~\ref{fig:curvas} muestra sus curvas. Con la misma arquitectura, el preentrenamiento suma 6,5 puntos: ResNet18 pasa de 71,26\% desde cero a 76,89\% como extractor de características y a 77,75\% con \textit{fine-tuning}. Las curvas lo explican. Desde cero, todos los modelos llegan a casi 100\% en entrenamiento mientras la validación se estanca cerca de 95\% con picos de costo; con pesos de ImageNet, la validación arranca alta desde la primera época. En ConvNeXt congelada el costo de validación baja hasta la época 2 (0,11) y después sube hasta 0,19 mientras la exactitud queda en 96\%: la capa lineal sigue ganando confianza en los recortes de entrenamiento y los pocos errores de validación se vuelven más seguros, sin que cambie cuántos son. Las curvas de congelada y \textit{fine-tuning} coinciden en las primeras 5 épocas porque comparten semilla y etapa congelada.
+
+Pasar a ConvNeXt-Tiny preentrenada suma otros diez puntos con la misma receta, aunque ese salto mezcla arquitectura, tamaño (28 contra 11 millones de parámetros) y pesos de ImageNet mejor entrenados: ConvNeXt-Tiny llega a 88,43\% con \textit{fine-tuning} y a 86,53\% con la red base congelada, con un \textit{recall} de E40 de 75,59\% y 83,38\%, frente a 36,18\% de ResNet18. Que congelada quede a menos de dos puntos del \textit{fine-tuning}, con un tercio del tiempo de entrenamiento (1,2 contra 3,4 horas), indica que las características genéricas de ImageNet ya separan bien los grados. La arquitectura sola no alcanza: una versión reducida de ConvNeXt (2,2 millones de parámetros) entrenada desde cero con la misma receta queda en 89,83\% de validación y 57,55\% de prueba, por debajo de todas las redes de la Tabla~\ref{tab:variantes}. El costo de ConvNeXt-Tiny es la latencia: 1,37 ms por recorte, 2,6 veces la de ResNet18, que igual permite procesar los 92 recortes promedio de una foto de prueba en unos 0,13 s.
+
+La CNN propia, con casi 30 veces menos parámetros, supera en semilla 0 a la PreActResNet18 del artículo (72,80\% contra 68,22\%) y es la más rápida (0,15 ms). Es coherente con su diseño: un modelo que promedia texturas locales encaja con un problema de texturas. La Sección~\ref{sec:semillas} muestra que esa ventaja no se sostiene con más semillas.
+
+\subsection{Desbalance y variación entre semillas}
+\label{sec:semillas}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+PreActResNet18 & Exact. & F1 & E40 & E5H \\
+\midrule
+Pesos por clase (I) & 68,22 & 65,52 & 22,35 & 48,81 \\
+Sin tratamiento (IV) & 72,88 & 71,80 & 45,00 & 56,90 \\
+\textit{Focal loss} con pesos & 67,88 & 65,26 & 21,47 & 56,90 \\
+Pesos, aumentación & 67,31 & 65,87 & 31,18 & 56,07 \\
+Pesos, aum. solo en raras & 65,67 & 61,59 & 10,15 & 45,61 \\
+Muestreo $\propto\sqrt{n_k}$ & 70,05 & 67,98 & 19,71 & 67,09 \\
+Muestreo, aum. solo en raras & 69,92 & 67,46 & 26,32 & 48,68 \\
+\bottomrule
+\end{tabular}
+\caption{Tratamientos del desbalance (semilla 0): exactitud, F1 macro y \textit{recall} de E40 y E5H en prueba (\%). Las variantes con muestreo no usan pesos.}
+\label{tab:desbalance}
+\end{table}
+
+La Tabla~\ref{tab:desbalance} compara los tratamientos del desbalance sobre PreActResNet18, cambiando un factor por vez respecto de I o, en las variantes con muestreo, respecto de IV, o de la fila anterior en la última: ninguno mejora al entrenamiento sin tratamiento. Para saber cuánto de estas diferencias es ruido, repetimos con dos o tres semillas las comparaciones centrales (Tabla~\ref{tab:semillas}). La misma configuración varía más de 5 puntos entre semillas, y el \textit{recall} de E40 mucho más, porque sus 680 recortes de prueba salen de 7 fotos y una sola foto que cambia de lado lo mueve unos 14 puntos.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+Configuración & s0 & s1 & s2 & Media $\pm$ desv. \\
+\midrule
+I (con pesos) & 68,22 & 70,29 & 65,04 & 67,85 $\pm$ 2,65 \\
+IV (sin pesos) & 72,88 & 70,93 & 72,18 & 72,00 $\pm$ 0,99 \\
+CNN propia & 72,80 & 67,53 & 70,05 & 70,13 $\pm$ 2,63 \\
+ConvNeXt ft & 88,43 & 85,82 & -- & 87,12 $\pm$ 1,84 \\
+\bottomrule
+\end{tabular}
+\caption{Exactitud en prueba (\%) con distintas semillas; desvío muestral.}
+\label{tab:semillas}
+\end{table}
+
+Con esa escala de ruido, sacar los pesos por clase mejora la exactitud en las tres semillas (por 4,66, 0,64 y 7,15 puntos; 4,15 en promedio), mientras que la ventaja de la CNN propia sobre I cambia de signo entre semillas: lo que se puede afirmar es que rinde al menos como PreActResNet18 con 30 veces menos parámetros. La distancia de ConvNeXt con las redes desde cero, unos 15 puntos, y con ResNet18 preentrenada, unos 10, es mucho mayor que la variación entre semillas. En ConvNeXt, entrenar sin pesos (86,32\%) o con volteos y rotaciones (84,55\%) tampoco mejora al original.
+
+La explicación más probable es doble. Las redes llegan a casi 100\% en entrenamiento, y cuando un modelo separa todos los datos de entrenamiento, los pesos por clase cambian poco la solución a la que converge. Y el desbalance real está en las fotos: pesar o repetir los recortes de las dos fotos de E40 de entrenamiento hace que el modelo aprenda detalles de esas fotos, como su luz o su contenedor, que no se repiten en prueba. La aumentación solo en las clases raras es la peor variante; una explicación posible es que el reescalado del recorte deja esos recortes apenas más borrosos, una diferencia que solo tienen esas clases y que el modelo puede usar como atajo.
+
+\subsection{Modelo final y evaluación en prueba}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+ConvNeXt-Tiny ft & Valid. & Prueba & F1 & Fotos \\
+\midrule
+Semilla 0 & 98,54 & 88,43 & 89,03 & 85/88 \\
+Semilla 1 & 98,72 & 85,82 & 84,83 & -- \\
+Ensamble (adoptado) & 98,86 & 89,01 & 89,18 & 82/88 \\
+Semilla 0 + TTA (descartado) & 97,09 & 88,29 & 88,59 & -- \\
+\bottomrule
+\end{tabular}
+\caption{Modelo final: exactitud en validación y prueba (\%), F1 macro en prueba y fotos bien clasificadas promediando probabilidades. TTA: \textit{test-time augmentation}.}
+\label{tab:final}
+\end{table}
+
+La mejor configuración es ConvNeXt-Tiny con \textit{fine-tuning}, y la Tabla~\ref{tab:final} aplica la regla fijada de antemano. El ensamble de las dos semillas mejora la validación respecto de cada una y se adopta: en prueba da 89,01\% de exactitud, 89,18\% de F1 macro y 87,80\% de exactitud balanceada. La \textit{test-time augmentation} empeora la validación (corrige 48 recortes y rompe 230) y se descarta; tiene sentido, porque los modelos se entrenaron sin rotaciones. Por foto, el ensamble acierta 82 de 88 y la semilla 0 sola, 85. Las tres fotos de diferencia son dos de E40, que el ensamble asigna a E3 porque la semilla 1 reconoce solo el 48\% de E40 (76\% la semilla 0), y una de E6 asignada a E8; con siete fotos por clase rara no es una diferencia confiable, y la regla se fijó por recorte. El voto mayoritario da las mismas fotos que el promedio de probabilidades salvo por una foto en I y en ResNet50 (Tabla~\ref{tab:fotos}).
+
+La exactitud cae diez puntos entre validación (98,9\%) y prueba (89,0\%), y en PreActResNet18 cae 27. No es efecto de la distinta mezcla de clases, porque la exactitud balanceada del ensamble cae en una medida parecida, de 98,99\% a 87,80\%. La validación son fotos del mismo período que el entrenamiento y la prueba se tomó en otro momento, así que esa caída mide el cambio en las condiciones de captura (luz, clima, pilas y equipos), no un sobreajuste a la validación, que solo se usó para elegir la época y los agregados. Por eso ayudó lo que vuelve robusto al modelo frente a ese cambio, el preentrenamiento, y no lo que corrige la frecuencia de las clases.
+
+% =========================================================
+\section{Análisis del mejor modelo}
+% =========================================================
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{confusion.pdf}
+\caption{Matrices de confusión del modelo final en validación y en prueba, normalizadas por clase real (\%). Se omite la columna de fondo: en prueba, el ensamble predice fondo en 15 recortes (10 de E5H y 5 de E3).}
+\label{fig:confusion}
+\end{figure*}
+
+Analizamos el ensamble con sus matrices de confusión, y su miembro de semilla 0 con los mapas de atribución, las proyecciones y la composición por foto.
+
+La matriz de validación (Figura~\ref{fig:confusion}) es casi diagonal: la validación ya no discrimina entre modelos. En prueba, los errores se concentran entre grados vecinos. E1 y E2 se confunden con E3 (13\% y 18\%), que comparte con ellos el tipo de piezas y difiere en el espesor o en el origen; E3 recibe errores de seis de las otras siete clases y es la de menor precisión (79,7\%). E5H va a E1 en un 9\%, E6 a E8 en un 4\% (la misma chatarra nueva delgada, sin compactar) y E40 se reparte entre E3, E5H, E6 y E8. E40 tiene el \textit{recall} más bajo (67,1\%) con una precisión de 99,3\%, solo por debajo de EHRB: cuando el modelo dice E40 casi siempre acierta, pero no reconoce todo el E40 de prueba, que proviene de pocas fotos de entrenamiento.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{gradcam_ejemplos.jpg}
+\caption{Ejemplos de prueba de ConvNeXt-Tiny (semilla 0) con su mapa de Grad-CAM para la clase predicha. Arriba, el acierto de mayor confianza de cada clase; abajo, el error de mayor confianza, con su clase real $\rightarrow$ predicha.}
+\label{fig:gradcam}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{layercam_confusiones.jpg}
+\caption{Error de mayor confianza de cada uno de los cuatro pares más confundidos: el recorte y los mapas de LayerCAM de la clase predicha y de la clase real sobre el mismo recorte.}
+\label{fig:confusiones}
+\end{figure*}
+
+Lo primero que muestra la Figura~\ref{fig:gradcam} es algo inesperado: en la mayoría de los mapas, aciertos y errores, la zona más intensa está en un borde o una esquina del recorte (en los aciertos de E1, E3, E8 y EHRB, por ejemplo). La última etapa de ConvNeXt tiene 8$\times$8 posiciones, cada una de 32 píxeles, y en las de borde las convoluciones de 7$\times$7 ven relleno con ceros, lo que puede darles activaciones distintas sin relación con la chatarra. No podemos distinguir ese efecto de una pista real, así que no interpretamos los máximos en el borde. En el interior, los mapas caen sobre piezas y no sobre huecos o sombras: el perfil en E2, los grupos de virutas en E5H y los paquetes en E6. Los errores se entienden mejor por el contenido del recorte que por el mapa: el E1 predicho como E3 es un caño grueso y oxidado, que es chatarra vieja gruesa, y el E6 predicho como E8 son chapas sueltas sin compactar. Como la etiqueta de cada recorte hereda la de su foto, en una pila mezclada un recorte puede estar mal etiquetado aunque el modelo describa bien lo que ve.
+
+La Figura~\ref{fig:confusiones} compara, sobre el mismo recorte, el mapa de la clase predicha con el de la real; en esta capa LayerCAM da mapas parecidos a los de Grad-CAM. En el E40 predicho como E3, el mapa de E40 es intenso sobre los fragmentos del centro y el de E3 solo marca el borde inferior (correlación entre mapas de $-0,65$): la evidencia de E40 está, pero el modelo le da más peso a la de E3. En el E1 predicho como E3 los dos mapas marcan en parte las mismas zonas (correlación 0,48): el modelo ve las mismas piezas y duda en cómo clasificarlas, lo esperable entre dos grados que difieren en el espesor. En E2$\rightarrow$E3 y E6$\rightarrow$E8 la correlación es casi nula (0,08 y 0,03): cada clase se apoya en una zona distinta del recorte.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\columnwidth]{tsne.jpg}
+\caption{t-SNE de las características de 400 recortes de prueba por clase, para ConvNeXt-Tiny (arriba) y la CNN propia (abajo), ambas con semilla 0. Cada etiqueta está sobre el grupo más denso de su clase.}
+\label{fig:tsne}
+\end{figure}
+
+En el t-SNE de ConvNeXt (Figura~\ref{fig:tsne}) cada grado forma su propio grupo, salvo E1, E3 y E2, que forman una cadena continua: son justamente los grados que se confunden. La pureza de vecinos lo cuantifica: es de 0,96 a 0,98 en E6, E8, EHRB y E40, de 0,90 y 0,91 en E1 y E2, de 0,83 en E5H, cuyos vecinos de otra clase son sobre todo E40, y de 0,78 en E3, cuyos vecinos de otra clase son sobre todo E2. En la CNN propia, E1, E2 y E3 se mezclan y la pureza cae a 0,58 en E2 y a 0,64 en E3. Varias clases aparecen partidas en grupos chicos; comprobamos que cada uno reúne recortes de una misma foto, que se parecen entre sí por la luz y la pila. Hay un detalle revelador en la CNN propia: los recortes de prueba de E40 quedan juntos y aparte (pureza 0,98), pero el modelo reconoce solo el 28\% de E40 y a la mayoría los predice como E5H. Las características separan esos recortes, pero la capa de clasificación, aprendida con dos fotos de E40, no asigna esa zona a E40: es el cambio de dominio visto desde adentro del modelo.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\columnwidth]{composicion_compacta.jpg}
+\caption{Fotos de prueba mal clasificadas. Izquierda: la foto formada por sus dos imágenes \textit{raw} (se superponen, por eso parte de la escena aparece dos veces). Derecha: cada zona con la clase predicha para los recortes que la cubren; sin color, zonas que ningún recorte cubre.}
+\label{fig:composicion}
+\end{figure}
+
+\begin{table}[tbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrr}
+\toprule
+Modelo & Recorte (\%) & Promedio & Voto \\
+\midrule
+PreActResNet18 (I) & 68,22 & 65/88 & 66/88 \\
+PreActResNet18 (IV) & 72,88 & 76/88 & 76/88 \\
+ResNet18 \textit{fine-tuning} & 77,75 & 75/88 & 75/88 \\
+ResNet50 (V) & 75,14 & 72/88 & 73/88 \\
+ConvNeXt-Tiny, semilla 0 & 88,43 & 85/88 & 85/88 \\
+Ensamble (modelo final) & 89,01 & 82/88 & 82/88 \\
+\bottomrule
+\end{tabular}
+\caption{Exactitud por recorte en prueba y fotos de prueba bien clasificadas, agregando por promedio de probabilidades o por voto mayoritario.}
+\label{tab:fotos}
+\end{table}
+
+La Tabla~\ref{tab:fotos} resume la decisión por foto. El 88\% de exactitud por recorte de la semilla 0 se convierte en 85 de 88 fotos correctas, frente a 65 del experimento I. Por foto se acierta más que por recorte porque los errores de cada foto quedan en minoría frente a sus aciertos. Las tres fotos que falla son TEST/E1/18 (predicha E3), TEST/E3/8 (predicha E1) y TEST/E5H/1 (predicha E1); la primera y la tercera las fallan también IV, ResNet18, ResNet50 y el ensamble, y la segunda todos ellos salvo IV. Las tres están entre las 10 fotos menos homogéneas de la prueba (homogeneidad entre 0,62 y 0,73, cuando la mediana de las fotos bien clasificadas es 0,96), pero sus mapas (Figura~\ref{fig:composicion}) muestran dos situaciones distintas. En TEST/E1/18 y TEST/E3/8 los dos grados ocupan zonas contiguas y separadas de la pila, lo que sugiere una pila realmente mezclada entre grados vecinos más que ruido del modelo. TEST/E5H/1, en cambio, es viruta pareja en toda la foto, más marrón y opaca que las virutas de los ejemplos de entrenamiento (Figura~\ref{fig:ejemplos}): el error es del modelo, por el cambio de apariencia, y por eso lo cometen todos. En las 10 fotos menos homogéneas el modelo duda siempre entre grados vecinos de la matriz de confusión: E1 o E2 con E3, E6 con E8, E5H con E1, y E40 con E3 y E5H. Las dos menos homogéneas de toda la prueba son las dos fotos de E40 que falla el ensamble.
+
+% =========================================================
+\section{Discusión}
+% =========================================================
+
+El resultado principal es que el preentrenamiento y una arquitectura moderna explican casi toda la mejora sobre el artículo: de 68\% a 89\% por recorte con la misma receta de entrenamiento, y de 74\% (I) a 93\% de fotos correctas (97\% con la semilla 0 sola). Que ConvNeXt congelada casi iguale al \textit{fine-tuning} sugiere que lo que falta para clasificar chatarra no son características nuevas sino unas robustas al cambio de captura, que las redes entrenadas desde cero con pocas fotos no logran.
+
+Los tratamientos del desbalance no ayudaron porque el desbalance que importa es de fotos y no de recortes, y porque el error dominante viene del cambio de dominio entre entrenamiento y prueba. Repetir con semillas fue lo que permitió separar efectos reales de ruido: sin ellas, la CNN propia parecía superar al modelo del artículo y la variación de E40 se habría leído como efecto de cada técnica.
+
+Sobre clasificación y segmentación, los resultados respaldan clasificar por recortes y agregar. La decisión por foto es correcta en 82 de 88 casos con el ensamble y en 85 con la semilla 0, y donde falla el mapa de composición muestra por qué: en la mayoría de los casos la pila tiene zonas que el modelo asigna a un grado vecino. Ese mapa da la información de una segmentación al nivel en que se toma la decisión, sin etiquetas por píxel que DOES no tiene y cuyos bordes entre grados vecinos estarían mal definidos. Además sugiere un uso concreto: la homogeneidad funciona como señal de duda, y las fotos poco homogéneas podrían derivarse a un inspector. En nuestra prueba, las 10 fotos menos homogéneas según la semilla 0, el 11\%, contienen sus 3 errores (y 5 de los 6 del ensamble): revisando una de cada nueve fotos se atraparían casi todos los errores, a costa de revisar también siete bien clasificadas. El umbral para usarlo en planta tendría que fijarse con datos distintos de los de prueba.
+
+Las limitaciones son una sola campaña de prueba, siete fotos por clase rara, dos o tres semillas por configuración y 13.374 recortes de entrenamiento sin foto de origen. Como trabajo futuro, haríamos primero una validación por campaña de captura, para que elegir el modelo mida el cambio de dominio; después, aprovechar las etiquetas por foto para aprender la composición de la pila a partir de los recortes, y probar características autosupervisadas más robustas a la iluminación.
+
+% =========================================================
+\section{Conclusiones}
+% =========================================================
+
+Reprodujimos el resultado del artículo de DOES con una validación por foto sin fuga detectable y lo mejoramos de 68\% a 89\% de exactitud por recorte con ConvNeXt-Tiny preentrenada y un ensamble de semillas, que decide bien 82 de las 88 fotos de prueba. La CNN propia rinde como la red del artículo con 30 veces menos parámetros. Ningún tratamiento del desbalance superó al entrenamiento sin tratamiento: la dificultad principal es el cambio en las condiciones de captura. Clasificar recortes y agregarlos por foto resuelve la decisión de planta y, con el mapa de composición, señala las pilas mezcladas sin necesitar segmentación por píxel.
+
+{\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{1pt}
+\bibitem{does} M. Schäfer, U. Faltings y B. Glaser. DOES -- A multimodal dataset for supervised and unsupervised analysis of steel scrap. \textit{Scientific Data}, 10:780, 2023. \url{https://doi.org/10.1038/s41597-023-02662-6}.
+\bibitem{doesdata} M. Schäfer, U. Faltings y B. Glaser. DOES: Dataset of European scrap classes. Zenodo, 2023. \url{https://zenodo.org/records/8219163}.
+\end{thebibliography}
+}
+
+\end{document}
