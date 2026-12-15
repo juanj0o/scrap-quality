@@ -18,17 +18,17 @@ Las referencias publicadas son las de la [ficha de reproducción](../ficha-repro
 
 Todas las filas tienen semilla 0 y reportan resultados sobre el test oficial de 8.131 recortes. Macro F1 y accuracy balanceada promedian los ocho grados presentes en test.
 
-| Configuración | Accuracy | Macro F1 | Accuracy balanceada | Evidencia |
-| --- | ---: | ---: | ---: | --- |
-| PreActResNet18, referencia I | 68,22 % | 65,52 % | 65,12 % | Predicciones verificadas |
-| CNN propia, desde cero | 72,62 % | 71,85 % | 70,21 % | Predicciones verificadas |
-| ResNet18, ImageNet + fine-tuning | 78,03 % | 76,49 % | 75,77 % | Predicciones verificadas |
-| **ConvNeXt Tiny, ImageNet + fine-tuning** | **88,18 %** | **89,13 %** | **88,52 %** | Predicciones verificadas |
-| PreActResNet18, focal loss con pesos inversos | 67,88 % | 65,26 % | 64,73 % | Predicciones verificadas |
-| PreActResNet18, aumentación E40/E5H con pesos inversos | 66,87 % | 62,83 % | 63,37 % | Predicciones verificadas |
-| PreActResNet18, aumentación E40/E5H con muestreo raíz y sin pesos | 72,54 % | 69,15 % | 69,35 % | Predicciones verificadas |
+| Variante | Configuración | Accuracy | Macro F1 | Accuracy balanceada |
+| --- | --- | ---: | ---: | ---: |
+| Referencia I | PreActResNet18, referencia I | 68,22 % | 65,52 % | 65,12 % |
+| V1 | CNN propia, desde cero | 72,62 % | 71,85 % | 70,21 % |
+| V2 | ResNet18, ImageNet + fine-tuning | 78,03 % | 76,49 % | 75,77 % |
+| V3 | **ConvNeXt Tiny, ImageNet + fine-tuning** | **88,18 %** | **89,13 %** | **88,52 %** |
+| V4 | PreActResNet18, focal loss con pesos inversos | 67,88 % | 65,26 % | 64,73 % |
+| V5 | PreActResNet18, aumentación E40/E5H con pesos inversos | 66,87 % | 62,83 % | 63,37 % |
+| V6 | PreActResNet18, aumentación E40/E5H con muestreo raíz y sin pesos | 72,54 % | 69,15 % | 69,35 % |
 
-Esta tabla recoge las variantes elegidas para el análisis. El cómputo de las seis variantes de la consigna depende de cómo se cuenten las referencias del artículo. Para la comparación central, ResNet18 y ConvNeXt comparten campaña, semilla, preentrenamiento en ImageNet y protocolo de fine-tuning. Las comparaciones con la CNN propia también cambian el dispositivo.
+Las seis variantes V1–V6 se contabilizan aparte de la reimplementación I–V. Para la comparación central, ResNet18 y ConvNeXt comparten campaña, semilla, preentrenamiento en ImageNet y protocolo de fine-tuning. Las comparaciones con la CNN propia también cambian el dispositivo. [Paquetes de predicciones y configuración](../reproducir-resultados.md)
 
 ## Procedencia de las corridas
 

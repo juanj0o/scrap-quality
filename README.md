@@ -46,16 +46,17 @@ tests/                     Pruebas del código compartido
 
 ## Preparación local
 
-Desde la carpeta del repo:
+Desde un clon nuevo, entrá a la raíz del repositorio.
 
 ```bash
-cd /Users/juanjo/Desktop/faq/VISION/scrap-quality
+git clone https://github.com/juanj0o/scrap-quality.git
+cd scrap-quality
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pip install -e '.[dev,train]'
 .venv/bin/python -m pytest -q
 ```
 
-Para entrenar y evaluar modelos, seguir [docs/como-entrenar.md](docs/como-entrenar.md). Descargar los datos desde sus fuentes oficiales a `data/` y leer las condiciones de uso de cada versión. No subir archivos del dataset, pesos, caches ni secretos a Git. Registrar checksums y versión de descarga en cada corrida. El repo todavía no incluye un descargador ni un parser: hay que inspeccionar el archivo real antes de escribirlos.
+Para verificar las tablas del informe con las predicciones guardadas, seguí la [guía de reproducción de resultados](docs/reproducir-resultados.md). Para entrenar o volver a generar mapas a partir de imágenes, usá la [guía de entrenamiento](docs/como-entrenar.md) y el ZIP oficial de DOES. Guardá los archivos del dataset y los pesos fuera de Git.
 
 ## Protocolo de datos y evaluación
 
@@ -81,7 +82,7 @@ Para cada comparación, fijar semillas, preprocesamiento, pesos iniciales, versi
 | Transformers e incertidumbre | DINO u otro encoder definido, calibración, abstención y attention rollout | Usa los mismos splits y exporta predicciones comparables |
 | Cobre y demo | Auditoría de SteelDS, detección/segmentación, integración visual | Mantiene evaluación separada y consume resultados registrados |
 
-La matriz de **seis variantes** del trabajo de cátedra se cerrará antes de entrenarlas, con comparaciones controladas. Después de reproducir I–V se decidirá cuáles corridas cuentan para esa consigna y cuáles son mejoras nuevas. No se deben presentar como resultados hasta ejecutarlas. El responsable de evaluación congela el test y publica su esquema antes de comparar modelos.
+El [registro de corridas](docs/resultados/registro-informe-does.md#tabla-2-comparación-por-recorte) identifica las seis variantes ejecutadas además de la referencia I. Todas usan el mismo test oficial de recortes.
 
 ## Formato de una corrida
 

@@ -42,6 +42,8 @@ Son **accuracies**. La referencia publicada es la Tabla 6 del [artículo de DOES
 
 ### Comparación de modelos en el test oficial de recortes
 
+Además de I–V, evaluamos seis variantes sobre el mismo test de recortes. V1 usa una CNN propia, V2 ajusta ResNet18 desde ImageNet, V3 ajusta ConvNeXt Tiny desde ImageNet, V4 usa focal loss, V5 aplica aumentación dirigida y V6 combina aumentación con muestreo raíz y pérdida sin pesos de clase. [Configuraciones y métricas](resultados/registro-informe-does.md#tabla-2-comparación-por-recorte)
+
 | Modelo | Accuracy | Macro F1 | Accuracy balanceada | Recall E40 | Recall E5H |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | PreActResNet18 (I) | 68,22 % | 65,52 % | 65,12 % | 22,35 % | 48,81 % |
@@ -100,6 +102,7 @@ Las cifras describen los checkpoints evaluados y una semilla por configuración 
 
 ## Anexo de verificación
 
+- [Paquetes de corridas y pasos para repetir la evaluación](reproducir-resultados.md).
 - [Registro de corridas, unidades, checkpoints y métricas](resultados/registro-informe-does.md).
 - [Auditoría de particiones y selección de checkpoint](resultados/auditoria-particiones-informe.md).
 - [Verificación de los archivos de Federico](resultados/verificacion-corridas-federico.json).
