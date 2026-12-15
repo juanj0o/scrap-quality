@@ -19,6 +19,6 @@ scripts/link_all.py busca cada recorte dentro de las raw de su clase con templat
 
 - Test: oficial, intacto. Todos sus recortes quedan vinculados a su foto.
 - Validación: 15% de las fotos de celular de train por clase (mínimo 1), con todos sus recortes y sus dos raw. Semilla 0.
-- Train: el resto, incluidos frames de dron, recortes sin vínculo seguro y BG. Nada dudoso entra a validación, así que no hay fuga.
+- Train: el resto, incluidos frames de dron, recortes sin vínculo seguro y BG. Validación contiene solo grupos identificados. La [auditoría de particiones](resultados/auditoria-particiones-informe.md) comprueba el solapamiento entre los grupos registrados y documenta el límite de los recortes sin vínculo.
 - Recortes: 96.155 vinculados con seguridad, 83 por hueco entre recortes de la misma foto, 2.091 de dron y 15.325 sin vínculo (casi todos de dron).
 - Validación chica en EHRB (2 fotos), E40 (1) y E5H (1): las métricas por clase en validación son ruidosas.

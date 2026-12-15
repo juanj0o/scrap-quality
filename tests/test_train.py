@@ -13,8 +13,8 @@ from scrap_quality.models import build_model
 from scrap_quality.train import main
 
 
-@pytest.mark.parametrize("skip_test", [True, False])
-def test_train_writes_predictions_for_requested_splits(tmp_path, skip_test):
+@pytest.mark.parametrize("skip_test, raw", [(True, False), (False, False), (False, True)])
+def test_train_writes_predictions_for_requested_splits(tmp_path, skip_test, raw):
     archive = tmp_path / "DOES.zip"
     manifest = tmp_path / "tiles.csv"
     rows = []
@@ -41,6 +41,14 @@ def test_train_writes_predictions_for_requested_splits(tmp_path, skip_test):
         "--img-size", "32", "--batch-size", "2", "--epochs", "1", "--workers", "0",
         "--max-per-class", "1", "--class-weights", "inverse",
     ]
+    if raw:
+        tile_manifest = tmp_path / "extra-test.csv"
+        tile_manifest.write_text(
+            "sample_id,split,grade,relative_path\n"
+            "tile-E1,test,E1,test-E1.png\n"
+            "tile-E2,test,E2,test-E2.png\n"
+        )
+        args.extend(["--unit", "raw", "--test-tiles-manifest", str(tile_manifest)])
     main(args + (["--skip-test"] if skip_test else []))
 
     run = tmp_path / "train-test"
@@ -48,9 +56,14 @@ def test_train_writes_predictions_for_requested_splits(tmp_path, skip_test):
     config = json.loads((run / "config.json").read_text())
     assert config["dtype"] == "float32"
     expected_splits = {"val"} if skip_test else {"val", "test"}
+    assert metrics["unit"] == ("raw" if raw else "tile")
+    if raw:
+        expected_splits.add("test_tiles")
+        assert metrics["test_tiles"]["unit"] == "tile"
+        rows.extend([["tile-E1", "test_tiles", "E1", ""], ["tile-E2", "test_tiles", "E2", ""]])
     assert config["n_samples"] == dict.fromkeys({"train", *expected_splits}, 2)
     assert metrics["best_epoch"] == 1
-    assert ({"val", "test"} & metrics.keys()) == expected_splits
+    assert ({"val", "test", "test_tiles"} & metrics.keys()) == expected_splits
     with (run / "predictions.csv").open() as handle:
         predictions = list(csv.DictReader(handle))
     assert sorted(row["sample_id"] for row in predictions) == sorted(

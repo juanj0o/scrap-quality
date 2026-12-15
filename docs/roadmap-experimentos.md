@@ -1,6 +1,6 @@
 # Roadmap de experimentos
 
-**Orden acordado:** primero reproducir los experimentos de validación del [artículo DOES](https://pmc.ncbi.nlm.nih.gov/articles/PMC10632433/); después intentar mejorarlos. La clasificación por foto completa y la detección de cobre siguen en el proyecto, pero no sustituyen esa primera meta. **Estado:** no se descargaron datos ni se ejecutaron entrenamientos en este repo.
+El [informe de DOES](informe-does.md) recoge la reimplementación de I–V, las comparaciones sobre el test oficial de recortes y la evaluación por foto. La detección de cobre con SteelDS es una línea experimental independiente.
 
 ## Preguntas, en orden
 
@@ -32,10 +32,21 @@ El artículo dice que conservó el mejor checkpoint, pero no especifica todo el 
 | 0. Auditoría de fuente y datos | Extraer del artículo y de `does-utils` los detalles publicados; descargar DOES y registrar versión, checksum y licencia. Inspeccionar carpetas, clases, conteos, particiones, resolución, fotos `raw`, recortes y su procedencia. Seguir el [paso a paso de la etapa 0](roadmap-etapa-0.md). | Ficha de protocolo con campos **confirmado / no especificado / decisión nuestra**, inventario contrastado con la Tabla 4 y manifiestos `raw`/recortes. No inventar relaciones entre archivos. |
 | 1. Reproducción I | Reimplementar PreActResNet18 y entrenarlo sobre recortes con pesos por clase, 50 épocas y batch size 32. Fijar en validación las decisiones no publicadas. | Corrida verificable con accuracy y matriz de confusión del test oficial de recortes; comparación con 68,09% y diferencias de protocolo explícitas. |
 | 2. Reproducción II–V | Entrenar el modelo `raw` para II/III; repetir recortes sin pesos para IV y con ResNet50 preentrenada para V. Mantener las condiciones de la Tabla 5 que se puedan reconstruir. | Tabla propia I–V, con accuracy y métricas por clase sobre la misma unidad y test de cada experimento publicado. Analizar divergencias antes de proponer mejoras. |
-| 3. Mejoras sobre recortes | Tras cerrar la reproducción, fijar las variantes nuevas de la cátedra y comprobar si las corridas I–V cuentan para el requisito de seis variantes. Cambiar una decisión principal por comparación: arquitectura, preentrenamiento, desbalance u otra hipótesis justificada. | Comparaciones sobre el test oficial de recortes contra nuestra reproducción, con macro F1, accuracy y recall por clase. Separar las corridas de reproducción de las variantes nuevas. |
+| 3. Mejoras sobre recortes | Evaluar las seis variantes del [registro de corridas](resultados/registro-informe-does.md#tabla-2-comparación-por-recorte). | Comparaciones sobre el test oficial de recortes contra nuestra reproducción, con macro F1, accuracy y recall por clase. Separar las corridas de reproducción de las variantes nuevas. |
 | 4. Predicción por foto | Comparar modelo entrenado con imágenes `raw` y agregación de recortes en las mismas fotos. Verificar la relación recorte–foto antes de agregar. | Una predicción por foto, métricas e incertidumbre a nivel foto/grupo; nunca comparar directamente su accuracy con el 68,09% por recorte. |
 | 5. Incertidumbre y errores | Calibrar y fijar abstención en validación; revisar errores y mapas explicativos en ejemplos predefinidos. | Cobertura–desempeño, abstención por clase y catálogo de errores. Los mapas son descriptivos. |
 | 6. SteelDS | Auditar anotaciones y separar secuencias antes de extraer fotogramas; entrenar una referencia de detección o segmentación de cobre visible. | Métricas propias de detección/segmentación, incluidos falsos negativos; análisis separado de DOES. |
+
+## Estado de ejecución
+
+| Trabajo | Evidencia |
+| --- | --- |
+| I–V y focal loss | [Registro de corridas](resultados/registro-informe-does.md) y [verificación de los archivos de II–V y focal](resultados/verificacion-corridas-federico.json) |
+| Variantes por recorte | [Métricas y comparación pareada](resultados/comparacion-pareada-informe.md), con controles de aumentación y desbalance en el registro |
+| Agregación por foto | [Evaluación en las mismas 88 capturas](resultados/evaluacion-por-foto-informe.md) |
+| Interpretación y costo | [Grad-CAM y LayerCAM](resultados/comparacion-cam-informe.md), [proyecciones de embeddings](resultados/proyecciones-representaciones-informe.png) y [mediciones de latencia](resultados/latencia-informe.json) |
+
+Quedan como extensiones la comparación de un modelo entrenado sobre fotos completas con la agregación, la calibración y abstención, y SteelDS.
 
 ## Reglas de comparación
 
