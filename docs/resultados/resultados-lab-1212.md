@@ -121,3 +121,23 @@ Regla fijada antes de mirar el test: cada agregado se adopta solo si mejora la a
 - **TTA:** en validación corrige 48 recortes y rompe 230, así que se descarta. En test corrige 244 y rompe 255. Los modelos se entrenaron sin giros.
 - **Por foto (88 fotos, promedio de probabilidades):** el ensamble da 93,18 % (accuracy balanceada 92,33 %), contra 96,59 % de la semilla 0 sola. Son 3 fotos de diferencia. Con 88 fotos no es una diferencia confiable. La decisión se tomó por recorte, que es la unidad de la regla.
 - El desvío entre semillas se estimó con solo 2 corridas.
+
+## Tanda de semillas (14 y 15/12)
+
+Misma receta que la semilla 0. Solo cambia `--seed`. Accuracy en el test oficial de 8.131 recortes. Desvío muestral (n−1). El slot 2 (ConvNeXt semilla 2 y ConvNeXt congelada con semillas 1 y 2) no se corrió porque la máquina estaba ocupada.
+
+| Configuración | Semilla 0 | Semilla 1 | Semilla 2 | Media ± desvío |
+|---|---:|---:|---:|---:|
+| I (PreActResNet18, pesos inversos) | 68,22 % | 70,29 % | 65,04 % | 67,85 % ± 2,64 |
+| IV (PreActResNet18, sin pesos) | 72,88 % | 70,93 % | 72,18 % | 72,00 % ± 0,99 |
+| CNN propia (`texture_cnn`, pesos inversos) | 72,80 % | 67,53 % | 70,05 % | 70,13 % ± 2,64 |
+| ConvNeXt-T ImageNet ft (2 semillas) | 88,43 % | 85,82 % | — | 87,12 % ± 1,84 |
+
+Semilla 0 de I: corrida de referencia `does-i-full-cuda-s0-7fbf039`. Semillas 1 y 2: `does-i-s1`, `does-i-s2`, `does-iv-s1`, `does-iv-s2`, `does-texture-cnn-s1`, `does-texture-cnn-s2`.
+
+### Lectura
+
+- **IV − I (pareado por semilla):** +4,66, +0,64 y +7,14 puntos (media +4,15). IV gana en las 3 semillas: quitar los pesos por clase mejora la accuracy global. No dice nada del recall de E40 y E5H.
+- **CNN propia − I:** +4,58, −2,76 y +5,01 puntos (media +2,28). No es concluyente: el signo cambia entre semillas y la media es menor que el desvío. La CNN propia (391k parámetros) rinde al menos como PreActResNet18 (11M).
+- **ConvNeXt-T ft** queda unos 15 puntos por encima de las demás. La diferencia es mucho mayor que la variación entre semillas (1 a 2,6 puntos).
+- Con una sola semilla, las diferencias de 1 a 3 puntos no son concluyentes.
