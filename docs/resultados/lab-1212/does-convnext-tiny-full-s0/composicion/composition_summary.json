@@ -1,0 +1,63 @@
+{
+  "split": "test",
+  "n_photos": 88,
+  "per_class": {
+    "E1": {
+      "n_photos": 18,
+      "mean_homogeneity": 0.8900907344638773,
+      "mean_entropy": 0.146474676483864,
+      "mean_tile_accuracy": 0.8746586356984453,
+      "dominant_is_true": 0.9444444444444444
+    },
+    "E2": {
+      "n_photos": 7,
+      "mean_homogeneity": 0.8383219954648525,
+      "mean_entropy": 0.14768437796257344,
+      "mean_tile_accuracy": 0.8383219954648525,
+      "dominant_is_true": 1.0
+    },
+    "E3": {
+      "n_photos": 19,
+      "mean_homogeneity": 0.9030634657724397,
+      "mean_entropy": 0.13864396951379768,
+      "mean_tile_accuracy": 0.8790033153964999,
+      "dominant_is_true": 0.9473684210526315
+    },
+    "E5H": {
+      "n_photos": 7,
+      "mean_homogeneity": 0.8856009070294784,
+      "mean_entropy": 0.18413324441160112,
+      "mean_tile_accuracy": 0.8162131519274377,
+      "dominant_is_true": 0.8571428571428571
+    },
+    "E6": {
+      "n_photos": 13,
+      "mean_homogeneity": 0.9458078958078958,
+      "mean_entropy": 0.06704734017394319,
+      "mean_tile_accuracy": 0.9458078958078958,
+      "dominant_is_true": 1.0
+    },
+    "E8": {
+      "n_photos": 10,
+      "mean_homogeneity": 0.9796296296296296,
+      "mean_entropy": 0.03745055763709666,
+      "mean_tile_accuracy": 0.9796296296296296,
+      "dominant_is_true": 1.0
+    },
+    "E40": {
+      "n_photos": 7,
+      "mean_homogeneity": 0.7753968253968252,
+      "mean_entropy": 0.264459480402538,
+      "mean_tile_accuracy": 0.7753968253968252,
+      "dominant_is_true": 1.0
+    },
+    "EHRB": {
+      "n_photos": 7,
+      "mean_homogeneity": 0.9390778533635676,
+      "mean_entropy": 0.09905823079628376,
+      "mean_tile_accuracy": 0.9390778533635676,
+      "dominant_is_true": 1.0
+    }
+  },
+  "corr_homogeneity_tile_accuracy": 0.9025964590356581
+}
